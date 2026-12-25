@@ -81,7 +81,7 @@ async function predictVoiceBackend() {
   if (!S.micOn) return null;
   const base = (el.routerUrl?.value || "http://127.0.0.1:8790").replace(/\/+$/, "");
   const now = performance.now();
-  if (now - (S._lastVoiceReqTs || 0) < 2500) return S._lastVoiceBackend || null;
+  if (now - (S._lastVoiceReqTs || 0) < 1500) return S._lastVoiceBackend || null;
   if (S._voiceReqBusy) return S._lastVoiceBackend || null;
   S._lastVoiceReqTs = now;
   S._voiceReqBusy = true;
@@ -124,7 +124,7 @@ async function predictVoiceBackend() {
 }
 function scheduleVoicePredict() {
   if (S._voiceTimer) clearInterval(S._voiceTimer);
-  S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 3000);
+  S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 2000);
 }
 
 // v2: ONE pretrained face model via local backend (EmotiEffLib/HSEmotion enet_b0_8 ONNX)
