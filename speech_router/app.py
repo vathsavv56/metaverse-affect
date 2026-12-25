@@ -105,7 +105,7 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
     def predict_face(
         file: UploadFile = File(..., description="Face image (jpg/png). Cropped face or full frame."),
     ) -> dict[str, Any]:
-        """v2: ONE pretrained face emotion model (EmotiEffLib/HSEmotion enet_b0_8 ONNX)."""
+        """v3: ONE pretrained face emotion model (HSEmotion/EmotiEffLib enet_b2_8 ONNX)."""
         import io
         try:
             import numpy as np
@@ -116,11 +116,15 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
 
         if _FACE["sess"] is None:
             from pathlib import Path
-            model_path = Path(__file__).resolve().parent.parent / "models" / "enet_b0_8_best_vgaf.onnx"
+            # prefer v3 model, fallback to v2
+            root = Path(__file__).resolve().parent.parent / "models"
+            model_path = root / "enet_b2_8.onnx"
             if not model_path.exists():
-                return {"ok": False, "error": f"model not found: {model_path}"}
+                model_path = root / "enet_b0_8_best_vgaf.onnx"
+            if not model_path.exists():
+                return {"ok": False, "error": f"model not found in {root}"}
             _FACE["sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
-            # AffectNet 8-class order used by HSEmotion enet_b0_8
+            _FACE["model_name"] = model_path.name
             _FACE["labels8"] = ["anger", "contempt", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
 
         try:
@@ -128,33 +132,149 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
         finally:
             file.file.close()
         try:
-            img = Image.open(io.BytesIO(raw)).convert("RGB").resize((224, 224))
+            size = 224
+            try:
+                shp = _FACE["sess"].get_inputs()[0].shape
+                if len(shp) >= 4 and isinstance(shp[2], int) and shp[2] > 0:
+                    size = int(shp[2])
+            except Exception:
+                size = 224
+            img = Image.open(io.BytesIO(raw)).convert("RGB").resize((size, size))
         except Exception as e:
             return {"ok": False, "error": f"bad image: {e}"}
 
         x = np.asarray(img).astype(np.float32) / 255.0
-        # ImageNet normalization (HSEmotion/EmotiEffLib preprocessing)
         mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
         std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
         x = (x - mean) / std
-        x = np.transpose(x, (2, 0, 1))[None, ...]  # NCHW
+        x = np.transpose(x, (2, 0, 1))[None, ...]
         sess = _FACE["sess"]
         inp = sess.get_inputs()[0].name
         logits = sess.run(None, {inp: x})[0][0]
-        # softmax
         ex = np.exp(logits - np.max(logits))
         probs8 = (ex / ex.sum()).tolist()
-        labels8 = _FACE["labels8"]
-        p8 = dict(zip(labels8, probs8))
-        # map to app's 7 classes (drop contempt, renormalize)
+        p8 = dict(zip(_FACE["labels8"], probs8))
         labels7 = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
         raw7 = np.array([p8[k] for k in labels7], dtype=np.float32)
-        s = float(raw7.sum()) or 1.0
-        probs7 = (raw7 / s).tolist()
+        ssum = float(raw7.sum()) or 1.0
+        probs7 = (raw7 / ssum).tolist()
         top = int(np.argmax(raw7))
         return {
             "ok": True,
-            "model": "enet_b0_8_best_vgaf.onnx (HSEmotion/EmotiEffLib)",
+            "model": _FACE.get("model_name", "enet_b2_8.onnx") + " (HSEmotion/EmotiEffLib)",
+            "labels": labels7,
+            "probs": probs7,
+            "top": labels7[top],
+            "confidence": float(probs7[top]),
+        }
+
+    @app.post("/api/predict_voice")
+    def predict_voice(
+        file: UploadFile = File(..., description="WAV audio (any sr/channels; will be converted to 16k mono)."),
+    ) -> dict[str, Any]:
+        """v3: ONE pretrained voice emotion model (wav2vec2 emotion ONNX, q4)."""
+        import io, wave
+        try:
+            import numpy as np
+            import onnxruntime as ort
+        except Exception as e:
+            return {"ok": False, "error": f"missing dependency: {e}"}
+
+        if _FACE.get("voice_sess") is None:
+            from pathlib import Path
+            root = Path(__file__).resolve().parent.parent / "models"
+            model_path = root / "wav2vec2_emotion_q4.onnx"
+            if not model_path.exists():
+                return {"ok": False, "error": f"model not found: {model_path}"}
+            _FACE["voice_sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+            _FACE["voice_model_name"] = model_path.name
+            # model labels: angry, calm, disgust, fearful, happy, sad, surprised
+            _FACE["voice_labels_src"] = ["angry","calm","disgust","fearful","happy","sad","surprised"]
+
+        try:
+            raw = file.file.read()
+        finally:
+            file.file.close()
+
+        # decode WAV (PCM 16-bit). For other formats, try ffmpeg via service if available.
+        audio = None
+        sr = 16000
+        try:
+            with wave.open(io.BytesIO(raw), "rb") as wf:
+                sr = wf.getframerate()
+                n = wf.getnframes()
+                ch = wf.getnchannels()
+                sw = wf.getsampwidth()
+                data = wf.readframes(n)
+            if sw == 2:
+                a = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+            elif sw == 1:
+                a = (np.frombuffer(data, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+            else:
+                a = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+            if ch > 1:
+                a = a.reshape(-1, ch).mean(axis=1)
+            audio = a
+        except Exception:
+            # try ffmpeg conversion to 16k mono wav
+            try:
+                import subprocess, tempfile, os
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as f:
+                    f.write(raw); src = f.name
+                dst = src + ".wav"
+                subprocess.run(["ffmpeg","-y","-i",src,"-ac","1","-ar","16000","-f","wav",dst], capture_output=True, timeout=30)
+                with wave.open(dst, "rb") as wf:
+                    sr = wf.getframerate(); n = wf.getnframes(); data = wf.readframes(n)
+                audio = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+                try: os.remove(src); os.remove(dst)
+                except: pass
+            except Exception as e:
+                return {"ok": False, "error": f"could not decode audio: {e}"}
+
+        if audio is None or len(audio) < 1600:
+            return {"ok": False, "error": "audio too short"}
+
+        # resample to 16k if needed (simple linear)
+        if sr != 16000:
+            x_old = np.linspace(0, 1, len(audio), endpoint=False)
+            n_new = int(len(audio) * 16000 / sr)
+            x_new = np.linspace(0, 1, n_new, endpoint=False)
+            audio = np.interp(x_new, x_old, audio).astype(np.float32)
+
+        # limit to ~10 seconds
+        max_len = 16000 * 10
+        if len(audio) > max_len:
+            audio = audio[-max_len:]
+        # normalize
+        peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
+        if peak > 0:
+            audio = audio / max(peak, 1e-6) * 0.9
+
+        sess = _FACE["voice_sess"]
+        inp = sess.get_inputs()[0].name
+        logits = sess.run(None, {inp: audio[None, :].astype(np.float32)})[0][0]
+        ex = np.exp(logits - np.max(logits))
+        p = ex / ex.sum()
+        src_labels = _FACE["voice_labels_src"]
+        pmap = dict(zip(src_labels, p.tolist()))
+        # map to 7-class app labels
+        labels7 = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
+        mapped = {
+            "anger": pmap.get("angry", 0.0),
+            "disgust": pmap.get("disgust", 0.0),
+            "fear": pmap.get("fearful", 0.0),
+            "joy": pmap.get("happy", 0.0),
+            "neutral": pmap.get("calm", 0.0),
+            "sadness": pmap.get("sad", 0.0),
+            "surprise": pmap.get("surprised", 0.0),
+        }
+        raw7 = np.array([mapped[k] for k in labels7], dtype=np.float32)
+        ssum = float(raw7.sum()) or 1.0
+        probs7 = (raw7 / ssum).tolist()
+        top = int(np.argmax(raw7))
+        return {
+            "ok": True,
+            "model": _FACE.get("voice_model_name", "wav2vec2_emotion") + " (wav2vec2 SER)",
             "labels": labels7,
             "probs": probs7,
             "top": labels7[top],

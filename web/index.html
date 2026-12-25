@@ -11,11 +11,11 @@
     <div class="brand">
       <div class="logo" aria-hidden="true">A</div>
       <div>
-        <h1>AffectAR</h1>
-        <p>Live emotion prediction</p>
+        <h1>AffectAR <span style="font-size:12px;color:#9fb0d0;font-weight:600">v3</span></h1>
+        <p>Live emotion prediction (camera + voice)</p>
       </div>
     </div>
-    <span class="badge" id="badge-state">Camera off</span>
+    <span class="badge" id="badge-state">Off</span>
   </header>
 
   <main class="simple-page">
@@ -24,23 +24,20 @@
         <video id="video" playsinline muted autoplay></video>
         <canvas id="stage-canvas" width="960" height="540" aria-label="Live camera view"></canvas>
         <div class="stage-top">
-          <span id="stage-badge" class="chip chip-dark">Camera off</span>
-          <span id="stage-note" class="chip chip-glass">Press Start camera</span>
+          <span id="stage-badge" class="chip chip-dark">Off</span>
+          <span id="stage-note" class="chip chip-glass">Press Start</span>
         </div>
       </div>
       <div class="controls simple-controls">
-        <button id="btn-camera" class="btn btn-primary" type="button">Start camera</button>
-        <button id="btn-mic" class="btn" type="button">Start mic</button>
-        <label class="auto-label"><input id="auto-transcribe" type="checkbox" checked> Auto-transcribe</label>
-        <button id="btn-record" class="btn btn-small hidden" type="button" disabled>Record</button>
-        <span id="mic-status" class="muted">Mic off</span>
+        <button id="btn-start" class="btn btn-primary" type="button">Start</button>
+        <span id="status-line" class="muted">Camera + mic will start together.</span>
       </div>
     </section>
 
     <section class="card simple-result">
       <div class="eyebrow">Predicted emotion</div>
       <div class="big-pred">
-        <div class="big-emoji" id="emotion-emoji">:-|</div>
+        <div class="big-emoji" id="emotion-emoji">😐</div>
         <div class="big-label" id="emotion-label">neutral</div>
         <div class="muted" id="emotion-sub" style="display:none">confidence 0%</div>
       </div>
@@ -48,16 +45,18 @@
       <div id="conflict" class="conflict hidden" style="display:none">Mixed signals</div>
       <div class="eyebrow" style="margin-top:14px">Emotion mix (struggling between)</div>
       <div id="prob-bars" class="prob-bars"></div>
+      <div class="muted" style="margin-top:12px;font-size:11px" id="model-note">Face: HSEmotion ONNX · Voice: wav2vec2 SER ONNX</div>
 
-      <!-- hidden elements kept for JS compatibility -->
+      <!-- hidden compat elements -->
       <div style="display:none">
         <span id="low-conf"></span>
+        <button id="btn-camera"></button><button id="btn-mic"></button><button id="btn-record"></button><button id="btn-health"></button>
+        <input id="auto-transcribe" type="checkbox"><span id="mic-status"></span>
         <span id="ch-face-label"></span><span id="ch-face-q"></span><i id="ch-face-fill"></i><span id="face-emoji"></span>
         <span id="ch-voice-label"></span><span id="ch-voice-q"></span><i id="ch-voice-fill"></i><span id="voice-emoji"></span>
         <span id="ch-text-label"></span><span id="ch-text-q"></span><i id="ch-text-fill"></i><span id="text-emoji"></span>
         <div id="text-info"></div><div id="text-note"></div>
-        <input id="router-url" value="http://127.0.0.1:8790"><button id="btn-health"></button>
-        <select id="router-mode"><option value="auto">auto</option></select><input id="router-lang" value="en">
+        <input id="router-url" value="http://127.0.0.1:8790"><select id="router-mode"><option value="auto">auto</option></select><input id="router-lang" value="en">
         <div id="router-status"></div>
         <input id="avatar-toggle" type="checkbox" checked>
         <div id="avatar-bubble"><div id="avatar-emoji"></div><div id="avatar-label"></div><div id="avatar-sub"></div></div>

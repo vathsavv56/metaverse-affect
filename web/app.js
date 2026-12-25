@@ -69,6 +69,44 @@ function faceVector(blendshapes) {
   return BLENDSHAPE_NAMES.map((n) => Number(byName[n] || 0));
 }
 
+// v3: ONE pretrained voice model via local backend (wav2vec2 emotion ONNX)
+async function predictVoiceBackend() {
+  if (!S.micOn) return null;
+  const base = (el.routerUrl?.value || "http://127.0.0.1:8790").replace(/\/+$/, "");
+  const now = performance.now();
+  if (now - (S._lastVoiceReqTs || 0) < 1500) return S._lastVoiceBackend || null;
+  if (S._voiceReqBusy) return S._lastVoiceBackend || null;
+  S._lastVoiceReqTs = now;
+  S._voiceReqBusy = true;
+  try {
+    const chunks = (S._rolling || []).slice(-30); // ~3-4s
+    if (!chunks.length) return null;
+    let len = 0; for (const c of chunks) len += c.length;
+    const merged = new Float32Array(len);
+    let off = 0; for (const c of chunks) { merged.set(c, off); off += c.length; }
+    const sr = (S.audioCtx && S.audioCtx.sampleRate) || 48000;
+    // quick rms check
+    let sum = 0; for (let i=0;i<merged.length;i++) sum += merged[i]*merged[i];
+    const rms = Math.sqrt(sum / Math.max(merged.length,1));
+    if (rms < 0.01) { S._voiceBackendOk = false; S.voiceQuality = Math.max(0, S.voiceQuality*0.8); S.voiceProbs = uniform(); return null; }
+    const wav = encodeWav([merged], sr);
+    const fd = new FormData();
+    fd.append('file', wav, 'voice.wav');
+    const r = await fetch(base + '/api/predict_voice', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j && j.ok && Array.isArray(j.probs)) {
+      S._lastVoiceBackend = j; S._voiceBackendOk = true; S.voiceProbs = j.probs; S.voiceQuality = 0.85;
+      return j;
+    }
+    return null;
+  } catch (e) { S._voiceBackendOk = false; return null; }
+  finally { S._voiceReqBusy = false; }
+}
+function scheduleVoicePredict() {
+  if (S._voiceTimer) clearInterval(S._voiceTimer);
+  S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 2000);
+}
+
 // v2: ONE pretrained face model via local backend (EmotiEffLib/HSEmotion enet_b0_8 ONNX)
 async function predictFaceBackend() {
   if (!S.cameraOn || !S.video || S.video.readyState < 2) return null;
@@ -520,10 +558,10 @@ async function startMic() {
     S._micSource = src;
     el.btnMic.textContent = "Stop mic";
     el.btnRecord.disabled = false;
-    el.micStatus.textContent = "Mic on (tone real-time; auto-transcribe " + (S.autoTranscribeOn || (el.autoTranscribe && el.autoTranscribe.checked) ? "on" : "off") + ")";
+    if (el.micStatus) el.micStatus.textContent = "Mic on";
+    if (el.statusLine) el.statusLine.textContent = "Running (camera + mic).";
     pumpVad();
-    // auto-start transcription if checkbox is checked
-    if (el.autoTranscribe && el.autoTranscribe.checked) { S.autoTranscribeOn = true; autoTranscribeLoop(); }
+    scheduleVoicePredict();
   } catch (e) {
     console.error(e);
     setStatus(el.textInfo, "Mic unavailable: " + (e.message || e) + ". Face and typed text still work.", "err");
@@ -534,6 +572,7 @@ function stopMic() {
   S.micOn = false;
   S.autoTranscribeOn = false;
   if (el.autoTranscribe) el.autoTranscribe.checked = false;
+  if (S._voiceTimer) { clearInterval(S._voiceTimer); S._voiceTimer = null; }
   S.autoTranscribeOn = false;
   if (el.autoTranscribe) el.autoTranscribe.checked = false;
   if (S.micStream) { for (const t of S.micStream.getTracks()) t.stop(); S.micStream = null; }
@@ -558,31 +597,9 @@ function pumpVad() {
   S.vadLevel = S.vadSmooth;
   const now = performance.now() / 1000;
   if (S.vadSmooth > 0.22) S.lastSpeechTs = now;
-  // prosody every ~1s from last ~1.5s of mic audio (real-time tone)
-  if ((now - S.lastVoiceInferTs) > 1.0 && window.AudioFeatures && S._rolling && S._rolling.length > 0) {
-    S.lastVoiceInferTs = now;
-    try {
-      const chunks = S._rolling.slice(-20);
-      let len = 0; for (const c of chunks) len += c.length;
-      const merged = new Float32Array(len);
-      let off = 0; for (const c of chunks) { merged.set(c, off); off += c.length; }
-      const srcRate = S.audioCtx.sampleRate || 48000;
-      const ratio = srcRate / 16000;
-      const outN = Math.floor(merged.length / ratio);
-      const ds = new Float32Array(outN);
-      for (let i = 0; i < outN; i++) ds[i] = merged[Math.floor(i * ratio)] || 0;
-      let sum = 0; for (let i = 0; i < ds.length; i++) sum += ds[i] * ds[i];
-      const rms = Math.sqrt(sum / Math.max(ds.length, 1));
-      const db = 20 * Math.log10(rms + 1e-8);
-      if (db > -55) {
-        const feats = window.AudioFeatures.extract(ds, 16000);
-        S.voiceProbs = mlpProbs(PROSODY_MODEL, feats, true);
-        S.voiceQuality = clamp(0.25 + clamp((db + 55) / 35, 0, 1) * 0.75, 0, 1);
-      } else {
-        S.voiceQuality = Math.max(0, S.voiceQuality * 0.9);
-      }
-    } catch (e) { console.warn('prosody error', e); }
-  }
+  // v3: ONE voice model is wav2vec2 SER ONNX on backend (no prosody MLP).
+  // VAD only adjusts quality when silent.
+  if (S.vadSmooth < 0.08) S.voiceQuality = Math.max(0, S.voiceQuality * 0.97);
   setTimeout(pumpVad, 60);
 }
 
@@ -715,6 +732,23 @@ async function sendAudioToRouter(blob, filename) {
 }
 
 /* events */
+async function startAll() {
+  if (S._startingAll) return;
+  S._startingAll = true;
+  try {
+    if (!S.cameraOn) await startCamera();
+    if (!S.micOn) await startMic();
+    if (el.btnStart) el.btnStart.textContent = "Stop";
+    if (el.statusLine) el.statusLine.textContent = "Running (camera + mic).";
+  } finally { S._startingAll = false; }
+}
+function stopAll() {
+  try { stopMic(); } catch {}
+  try { stopCamera(); } catch {}
+  if (el.btnStart) el.btnStart.textContent = "Start";
+  if (el.statusLine) el.statusLine.textContent = "Stopped.";
+}
+if (el.btnStart) el.btnStart.addEventListener("click", () => { (S.cameraOn || S.micOn) ? stopAll() : startAll(); });
 el.btnCamera.addEventListener("click", () => { if (S.cameraOn) stopCamera(); else startCamera(); });
 el.btnMic.addEventListener("click", () => { if (S.micOn) stopMic(); else startMic(); });
 el.btnRecord.addEventListener("click", () => recordAndTranscribe({ auto: false }));

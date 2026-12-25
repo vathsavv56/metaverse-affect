@@ -1,3 +1,4 @@
-﻿v2
-- v1: baseline committed (see reports/v1_report.md)
-- v2: ONE pretrained face model plugged in (HSEmotion enet_b0_8_best_vgaf ONNX). Voice=1, Face=1, Text=1.
+﻿v3
+- v1: baseline
+- v2: enet_b0_8 face + prosody voice + tfidf text
+- v3: enet_b2_8 face + wav2vec2 SER voice (text dropped), single Start button
