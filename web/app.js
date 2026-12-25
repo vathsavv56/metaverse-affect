@@ -11,6 +11,26 @@ async function loadMediaPipe() {
 
 const EMOTIONS = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"];
 const EMOJI = { anger: "😠", disgust: "🤢", fear: "😨", joy: "😄", neutral: "😐", sadness: "😢", surprise: "😲" };
+const MOOD = {
+  anger:    { emoji: "😠🔥", label: "angry / tense" },
+  disgust:  { emoji: "🤢😖", label: "disgusted / uncomfortable" },
+  fear:     { emoji: "😨😰", label: "anxious / fearful" },
+  joy:      { emoji: "😄✨", label: "happy / positive" },
+  neutral:  { emoji: "😐🙂", label: "calm / neutral" },
+  sadness:  { emoji: "😢💧", label: "sad / low" },
+  surprise: { emoji: "😲😮", label: "surprised / alert" },
+};
+function describeMood(probs) {
+  const idx = probs.map((p,i)=>[p,i]).sort((a,b)=>b[0]-a[0]);
+  const top = EMOTIONS[idx[0][1]];
+  const second = EMOTIONS[idx[1][1]];
+  const topP = idx[0][0], secP = idx[1][0];
+  const m = MOOD[top];
+  if (secP > 0.20 && (topP - secP) < 0.18) {
+    return { emoji: (EMOJI[top] || "😐") + (EMOJI[second] || ""), label: m.label + " + " + second };
+  }
+  return { emoji: m.emoji, label: m.label };
+}
 const VALENCE_W = { joy: 1, anger: -1, disgust: -1, fear: -1, sadness: -1, neutral: 0, surprise: 0 };
 const FACE_MODEL = window.FACE_MODEL_FULL_BASE;
 const FACE_MODEL_SAFE = window.FACE_MODEL_SAFE;
@@ -145,6 +165,7 @@ const el = {
   chTextLabel: $("ch-text-label"), chTextQ: $("ch-text-q"), chTextFill: $("ch-text-fill"),
   textInput: $("text-input"), btnText: $("btn-text"), textInfo: $("text-info"),
   routerUrl: $("router-url"), btnHealth: $("btn-health"), routerMode: $("router-mode"), routerLang: $("router-lang"), routerStatus: $("router-status"),
+  autoTranscribe: $("auto-transcribe"),
 };
 const ctx = el.canvas.getContext("2d");
 
@@ -161,6 +182,7 @@ const S = {
   anchorX: new QOneEuro1D(), anchorY: new QOneEuro1D(),
   lastFrameTs: 0, lastVideoTime: -1, fps: 0, running: false,
   micBuf: null, recorder: null, recordedChunks: [], recording: false,
+  autoTranscribeOn: false, autoTranscribeBusy: false,
 };
 
 function resetState() {
@@ -187,10 +209,10 @@ function updateUI() {
   const top = argmax(shown);
   const conf = shown[top];
   const label = S.displayedLabel || EMOTIONS[top];
-  el.emotionEmoji.textContent = EMOJI[label] || "😐";
-  el.emotionLabel.textContent = label;
-  const v = valence(shown);
-  el.emotionSub.textContent = `confidence ${Math.round(conf * 100)}% · ${conf < 0.42 ? "uncertain" : "stable"}`;
+  const mood = describeMood(shown);
+  el.emotionEmoji.textContent = mood.emoji;
+  el.emotionLabel.textContent = mood.label;
+  el.emotionSub.textContent = `base: ${label} (7 emotions) · confidence ${Math.round(conf * 100)}% · ${conf < 0.42 ? "uncertain" : "stable"}`;
   el.confidenceFill.style.width = `${(conf * 100).toFixed(1)}%`;
   el.lowConf.classList.toggle("hidden", conf >= 0.42);
   el.conflict.classList.toggle("hidden", !S.conflict);
@@ -390,7 +412,8 @@ function renderLiveFrame() {
 
   const label = S.displayedLabel;
   const conf = (S.emaProbs || S.fusedProbs)[argmax(S.emaProbs || S.fusedProbs)];
-  const txt = `${EMOJI[label] || "😐"} ${label}  ${Math.round(conf * 100)}%`;
+  const mood = describeMood(S.emaProbs || S.fusedProbs);
+  const txt = `${mood.emoji} ${mood.label} (${Math.round(conf * 100)}%)`;
   ctx.font = "bold 18px Inter, sans-serif";
   const tw = ctx.measureText(txt).width;
   ctx.fillStyle = "rgba(8,12,24,0.72)";
@@ -456,6 +479,8 @@ async function startMic() {
 
 function stopMic() {
   S.micOn = false;
+  S.autoTranscribeOn = false;
+  if (el.autoTranscribe) el.autoTranscribe.checked = false;
   if (S.micStream) { for (const t of S.micStream.getTracks()) t.stop(); S.micStream = null; }
   if (S._proc) { try { S._proc.disconnect(); } catch {} S._proc = null; }
   if (S.audioCtx) { S.audioCtx.close().catch(() => {}); S.audioCtx = null; }
@@ -478,8 +503,8 @@ function pumpVad() {
   S.vadLevel = S.vadSmooth;
   const now = performance.now() / 1000;
   if (S.vadSmooth > 0.22) S.lastSpeechTs = now;
-  // prosody every ~0.8s while speaking
-  if ((now - S.lastSpeechTs) < 0.5 && (now - S.lastVoiceInferTs) > 0.8 && window.AudioFeatures) {
+  // prosody every ~0.5s while speaking (real-time tone)
+  if ((now - S.lastSpeechTs) < 0.5 && (now - S.lastVoiceInferTs) > 0.5 && window.AudioFeatures) {
     S.lastVoiceInferTs = now;
     try {
       const srcRate = S.audioCtx.sampleRate || 48000;
@@ -523,27 +548,40 @@ function encodeWav(float32Chunks, sampleRate) {
   return new Blob([buffer], { type: "audio/wav" });
 }
 
-async function recordAndTranscribe() {
+async function recordAndTranscribe(opts = {}) {
+  const auto = !!opts.auto;
   if (!S.micOn) {
+    if (auto) return;
     await startMic();
     if (!S.micOn) return;
   }
   if (S._capturing) return;
   S._capturing = true;
   S._rawChunks = [];
-  el.btnRecord.disabled = true;
-  el.btnRecord.textContent = "Recording 4s...";
-  setStatus(el.textInfo, "Recording 4 seconds... speak now.", "");
+  if (!auto) { el.btnRecord.disabled = true; el.btnRecord.textContent = "Recording 4s..."; }
+  setStatus(el.textInfo, auto ? "Auto-transcribing: recording 4s..." : "Recording 4 seconds... speak now.", "");
   await new Promise(r => setTimeout(r, 4000));
   S._capturing = false;
   const chunks = S._rawChunks.slice();
   S._rawChunks = [];
-  el.btnRecord.textContent = "Record 4s & transcribe";
-  el.btnRecord.disabled = false;
-
-  if (!chunks.length) { setStatus(el.textInfo, "No audio captured.", "warn"); return; }
+  if (!auto) { el.btnRecord.textContent = "Record 4s & transcribe"; el.btnRecord.disabled = false; }
+  if (!chunks.length) { if (!auto) setStatus(el.textInfo, "No audio captured.", "warn"); return; }
   const wav = encodeWav(chunks, S.audioCtx ? S.audioCtx.sampleRate : 48000);
   await sendAudioToRouter(wav, "mic-recording.wav");
+}
+
+async function autoTranscribeLoop() {
+  if (S.autoTranscribeBusy) return;
+  S.autoTranscribeBusy = true;
+  try {
+    while (S.autoTranscribeOn && S.micOn) {
+      await recordAndTranscribe({ auto: true });
+      // small gap before next chunk
+      await new Promise(r => setTimeout(r, 500));
+    }
+  } finally {
+    S.autoTranscribeBusy = false;
+  }
 }
 /* router + text */
 function applyText(text, source) {
@@ -615,7 +653,14 @@ async function sendAudioToRouter(blob, filename) {
 /* events */
 el.btnCamera.addEventListener("click", () => { if (S.cameraOn) stopCamera(); else startCamera(); });
 el.btnMic.addEventListener("click", () => { if (S.micOn) stopMic(); else startMic(); });
-el.btnRecord.addEventListener("click", recordAndTranscribe);
+el.btnRecord.addEventListener("click", () => recordAndTranscribe({ auto: false }));
+el.autoTranscribe.addEventListener("change", () => {
+  S.autoTranscribeOn = !!el.autoTranscribe.checked;
+  if (S.autoTranscribeOn) {
+    if (!S.micOn) startMic().then(() => { if (S.micOn) autoTranscribeLoop(); });
+    else autoTranscribeLoop();
+  }
+});
 el.btnText.addEventListener("click", () => applyText(el.textInput.value, "typed"));
 el.textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyText(el.textInput.value, "typed"); } });
 el.btnHealth.addEventListener("click", checkRouter);

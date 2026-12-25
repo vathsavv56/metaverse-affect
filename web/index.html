@@ -35,9 +35,10 @@
         <button id="btn-camera" class="btn btn-primary" type="button">Start camera</button>
         <button id="btn-mic" class="btn" type="button">Start mic</button>
         <button id="btn-record" class="btn" type="button" disabled>Record 4s &amp; transcribe</button>
+        <label class="auto-label"><input id="auto-transcribe" type="checkbox"> Auto-transcribe every 4s</label>
         <span id="mic-status" class="muted">Mic off (voice tone not used)</span>
       </div>
-      <p class="fineprint">This reads <b>visible/audible signals</b> (face expression, voice tone, typed/transcribed words). It is a research demo, not a mind reader and not a diagnosis. Everything runs locally in your browser except optional transcription, which goes to your local router.</p>
+      <p class="fineprint"><b>Real-time:</b> face (camera) + voice tone (mic) are analyzed continuously in your browser. <b>Not automatic:</b> spoken words are transcribed only when you click <b>Record 4s &amp; transcribe</b> or turn on <b>Auto-transcribe</b> (uses your local router: SraVaani for Indic, Cohere for foreign). 7 base emotions: anger, disgust, fear, joy, neutral, sadness, surprise (shown as descriptive moods). Not a mind reader.</p>
     </section>
 
     <aside class="side">
