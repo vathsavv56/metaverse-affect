@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AffectAR — a local-first, quality-aware affective WebAR demo with MediaPipe blendshapes, tiny MLPs, and a Hex speech router.">
-  <title>AffectAR · Quality-aware affective WebAR</title>
+  <title>AffectAR · Live affect demo</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -13,64 +12,37 @@
       <div class="logo" aria-hidden="true">A</div>
       <div>
         <h1>AffectAR</h1>
-        <p>Quality-aware affective WebAR · measure first, then trust</p>
+        <p>Live, local emotion signals from your camera and voice</p>
       </div>
     </div>
     <div class="top-badges">
-      <span class="badge badge-ok" id="badge-privacy">Local-first · frames stay in the browser</span>
-      <span class="badge" id="badge-mode">Replay demo</span>
+      <span class="badge badge-ok">Local-first · no frames uploaded</span>
+      <span class="badge" id="badge-state">Camera off</span>
     </div>
   </header>
 
   <main class="layout">
-    <section class="card stage-card" aria-label="Camera stage">
-      <div class="stage-toolbar">
-        <div class="segmented" role="group" aria-label="Input mode">
-          <button id="mode-replay" class="active" type="button">Replay demo</button>
-          <button id="mode-live" type="button">Live camera</button>
-        </div>
-        <div class="pipeline-toggle">
-          <span class="muted">Pipeline</span>
-          <label class="toggle" for="toggle-proposed">
-            <input id="toggle-proposed" type="checkbox" checked>
-            <span class="toggle-track"><span class="toggle-thumb"></span></span>
-            <span id="pipeline-name" class="toggle-label">Proposed</span>
-          </label>
-        </div>
-      </div>
-
-      <div id="stage-wrap" class="stage-wrap">
-        <video id="video" playsinline muted hidden></video>
-        <canvas id="stage-canvas" width="960" height="540" aria-label="Affected face overlay"></canvas>
+    <section class="card stage-card">
+      <div class="stage-wrap">
+        <video id="video" playsinline muted autoplay></video>
+        <canvas id="stage-canvas" width="960" height="540" aria-label="Live camera view"></canvas>
         <div class="stage-top">
-          <span id="stage-badge" class="chip chip-dark">REPLAY · scripted</span>
-          <span id="stage-note" class="chip chip-glass">Start the replay to see the pipeline run</span>
+          <span id="stage-badge" class="chip chip-dark">Camera off</span>
+          <span id="stage-note" class="chip chip-glass">Press Start camera</span>
         </div>
-        <div class="stage-quality" aria-label="Signal quality">
-          <div class="q-item"><span>Light</span><div class="q-bar"><i id="q-luma-fill"></i></div><b id="q-luma-val">–</b></div>
-          <div class="q-item"><span>Face trust</span><div class="q-bar"><i id="q-face-fill"></i></div><b id="q-face-val">–</b></div>
-          <div class="q-item"><span>Voice activity</span><div class="q-bar"><i id="q-vad-fill"></i></div><b id="q-vad-val">–</b></div>
-        </div>
-        <div id="live-warning" class="live-warning hidden">Live camera runs only when you press <b>Live camera</b>; nothing is uploaded.</div>
       </div>
-
       <div class="controls">
-        <button id="btn-start" class="btn btn-primary" type="button">Start replay</button>
-        <button id="btn-pause" class="btn" type="button" disabled>Pause</button>
-        <button id="btn-reset" class="btn" type="button">Reset</button>
-        <div class="progress-wrap" aria-live="polite">
-          <div class="progress"><i id="replay-progress-fill"></i></div>
-          <span id="replay-progress" class="muted">0.0 / 24.0 s</span>
-        </div>
+        <button id="btn-camera" class="btn btn-primary" type="button">Start camera</button>
+        <button id="btn-mic" class="btn" type="button">Start mic</button>
+        <button id="btn-record" class="btn" type="button" disabled>Record 4s &amp; transcribe</button>
+        <span id="mic-status" class="muted">Mic off (voice tone not used)</span>
       </div>
-      <p class="fineprint">
-        Replay uses a <b>scripted, synthetic</b> blendshape/pose timeline (24 s, 30 fps) to show every method under bright, dim, speaking, occluded and tone-mismatch conditions. Live mode runs MediaPipe Face Landmarker on your webcam and Web Audio on your mic. No video, audio or frames leave this page.
-      </p>
+      <p class="fineprint">This reads <b>visible/audible signals</b> (face expression, voice tone, typed/transcribed words). It is a research demo, not a mind reader and not a diagnosis. Everything runs locally in your browser except optional transcription, which goes to your local router.</p>
     </section>
 
     <aside class="side">
-      <section class="card result-card" aria-label="Fused affect readout">
-        <div class="eyebrow">Fused readout</div>
+      <section class="card result-card">
+        <div class="eyebrow">Live reading</div>
         <div class="emotion-row">
           <span id="emotion-emoji" class="emotion-emoji" aria-hidden="true">😐</span>
           <div class="emotion-text">
@@ -80,77 +52,58 @@
           <span id="low-conf" class="pill pill-warn hidden">low confidence</span>
         </div>
         <div class="confidence-track" aria-hidden="true"><i id="confidence-fill"></i></div>
-        <div class="valence-row">
-          <span class="muted">valence</span>
-          <div class="valence-track" aria-hidden="true"><span class="valence-zero"></span><i id="valence-marker"></i></div>
-          <b id="valence-val">0.00</b>
-        </div>
-        <div id="conflict" class="conflict hidden" role="status">Mixed signals: words and tone disagree <span>(valence conflict flag)</span></div>
-        <div id="prob-bars" class="prob-bars" aria-label="Fused class probabilities"></div>
+        <div id="conflict" class="conflict hidden" role="status">Mixed signals: words and face/voice disagree.</div>
+        <div id="prob-bars" class="prob-bars" aria-label="Emotion probabilities"></div>
       </section>
 
-      <section class="card" aria-label="Channel health">
-        <div class="eyebrow">Channels <span class="eyebrow-sub">confidence / quality</span></div>
+      <section class="card">
+        <div class="eyebrow">What the system is using</div>
         <div class="channel">
-          <div class="channel-head"><span>Face</span><b id="ch-face-label">–</b><span class="muted" id="ch-face-q">q 0.00</span></div>
+          <div class="channel-head"><span>Face</span><b id="ch-face-label">waiting</b><span class="muted" id="ch-face-q">camera off</span></div>
           <div class="channel-bar"><i id="ch-face-fill"></i></div>
+          <div class="channel-note">From webcam blendshapes (MediaPipe). Local only.</div>
         </div>
         <div class="channel">
-          <div class="channel-head"><span>Voice</span><b id="ch-voice-label">–</b><span class="muted" id="ch-voice-q">q 0.00</span></div>
+          <div class="channel-head"><span>Voice tone</span><b id="ch-voice-label">off</b><span class="muted" id="ch-voice-q">mic off</span></div>
           <div class="channel-bar voice"><i id="ch-voice-fill"></i></div>
+          <div class="channel-note">From mic prosody (loudness/pitch-ish features). <b>Not</b> speech-to-text.</div>
         </div>
         <div class="channel">
-          <div class="channel-head"><span>Text</span><b id="ch-text-label">–</b><span class="muted" id="ch-text-q">q 0.00</span></div>
+          <div class="channel-head"><span>Words</span><b id="ch-text-label">none</b><span class="muted" id="ch-text-q">no text</span></div>
           <div class="channel-bar text"><i id="ch-text-fill"></i></div>
-        </div>
-        <div class="channel-foot" id="channel-foot">Face only — no text or voice cue active.</div>
-      </section>
-
-      <section class="card" aria-label="Live scoreboard">
-        <div class="eyebrow">Shared scoreboard <span class="eyebrow-sub">same run, same clock</span></div>
-        <div class="metric-grid">
-          <div class="metric"><span>FPS</span><b id="metric-fps">–</b></div>
-          <div class="metric"><span>Label flips / min</span><b id="metric-flips">–</b></div>
-          <div class="metric"><span>Pose jitter <small>replay</small></span><b id="metric-jitter">–</b></div>
-          <div class="metric"><span>Pose lag <small>replay</small></span><b id="metric-lag">–</b></div>
-          <div class="metric"><span>Face inference</span><b id="metric-latency">–</b></div>
-          <div class="metric"><span>Tracker model</span><b id="metric-face-size">–</b></div>
-        </div>
-        <div class="mode-compare" id="mode-compare" aria-live="polite">
-          <div class="mode-compare-head"><span>Offline replay check</span><button id="btn-benchmark" class="link-btn" type="button">Run both modes</button></div>
-          <div id="benchmark-out" class="muted">Compare Baseline and Proposed on the same 24 s replay.</div>
+          <div class="channel-note">From text you type, or from router transcription when you click Record &amp; transcribe.</div>
         </div>
       </section>
 
-      <section class="card speech-card" aria-label="Speech router and text">
-        <div class="eyebrow">Speech &amp; text <span class="eyebrow-sub">Hex router</span></div>
-        <div class="router-line">
-          <input id="router-url" type="url" value="http://127.0.0.1:8790" aria-label="Speech router URL" spellcheck="false">
-          <button id="btn-health" class="btn btn-small" type="button">Check</button>
-        </div>
-        <div id="router-status" class="status-box">Router not checked. Start it with <code>python -m speech_router.server</code> (see <code>speech_router/README.md</code>).</div>
-        <div class="router-grid">
-          <select id="router-mode" aria-label="Speech routing mode">
-            <option value="auto">Auto route</option>
-            <option value="indic">Indic → SraVaani</option>
-            <option value="foreign">Foreign → Cohere</option>
-          </select>
-          <input id="router-lang" type="text" value="en" placeholder="en, hi, te…" aria-label="Language hint" spellcheck="false">
-          <input id="wav-file" type="file" accept="audio/*,.wav,.mp3,.flac,.m4a" hidden>
-          <button id="btn-wav" class="btn btn-small" type="button">Upload audio</button>
-        </div>
+      <section class="card">
+        <div class="eyebrow">Add words (optional)</div>
         <div class="text-entry">
-          <input id="text-input" type="text" placeholder="Type a line, e.g. I am so happy to see you!" aria-label="Text to analyse">
-          <button id="btn-text" class="btn btn-small" type="button">Analyze text</button>
+          <input id="text-input" type="text" placeholder="Type what you said / feel (optional)..." aria-label="Text to analyse">
+          <button id="btn-text" class="btn btn-small" type="button">Analyze</button>
         </div>
-        <div id="text-info" class="status-box">No text event yet. Typed or transcribed text is scored locally by a tiny TF-IDF model.</div>
+        <div id="text-info" class="status-box">No words yet. Typing works without any server. Recording uses the local router.</div>
+        <details class="router-details">
+          <summary>Speech router (for transcription)</summary>
+          <div class="router-line">
+            <input id="router-url" type="url" value="http://127.0.0.1:8790" aria-label="Speech router URL" spellcheck="false">
+            <button id="btn-health" class="btn btn-small" type="button">Check</button>
+          </div>
+          <div class="router-grid">
+            <select id="router-mode" aria-label="Speech routing mode">
+              <option value="auto">Auto (Indic→SraVaani, other→Cohere)</option>
+              <option value="indic">Indic → SraVaani</option>
+              <option value="foreign">Foreign → Cohere</option>
+            </select>
+            <input id="router-lang" type="text" value="en" placeholder="language: en, hi, te..." aria-label="Language hint" spellcheck="false">
+          </div>
+          <div id="router-status" class="status-box">Router not checked. Needed only for Record &amp; transcribe. Start: <code>python -m speech_router.server</code></div>
+        </details>
       </section>
     </aside>
   </main>
 
   <footer>
-    <p><b>Privacy:</b> face, voice-activity and text features are processed in this browser tab. The optional Hex speech router runs on your machine (<code>127.0.0.1</code>) and only receives the audio clip you explicitly send. No analytics, no uploads, no accounts.</p>
-    <p>Research demo for <b>expressed affect</b>, not inner feelings or diagnoses. Negative/partial results are reported honestly in the paper. <a href="../paper/AffectAR_IEEE.pdf">Paper</a> · <a href="../README.md">README</a> · <a href="https://github.com/vathsavv56/metaverse-affect">Source</a></p>
+    <p><b>What is real-time?</b> Face + voice-tone are real-time in your browser. Speech-to-text is <b>not</b> automatic; it happens only when you press <b>Record 4s &amp; transcribe</b> (sent to your local router: SraVaani for Indic, Cohere for foreign) or when you type text.</p>
   </footer>
 
   <script src="./assets/face_full_base.js"></script>

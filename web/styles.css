@@ -311,3 +311,13 @@ footer a:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+.channel-note { margin-top: 4px; font-size: 11px; color: var(--muted); line-height: 1.4; }
+.router-details { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.router-details summary { cursor: pointer; font-size: 12.5px; color: #b8c6e2; font-weight: 600; margin-bottom: 8px; }
+.router-details[open] summary { margin-bottom: 10px; }
+#mic-status { font-size: 12px; }
+.stage-wrap video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+@media (max-width: 560px) {
+  .controls { flex-direction: column; align-items: stretch; }
+  .controls .btn { width: 100%; }
+}
