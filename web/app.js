@@ -23,12 +23,7 @@ const MOOD = {
 function describeMood(probs) {
   const idx = probs.map((p,i)=>[p,i]).sort((a,b)=>b[0]-a[0]);
   const top = EMOTIONS[idx[0][1]];
-  const second = EMOTIONS[idx[1][1]];
-  const topP = idx[0][0], secP = idx[1][0];
   const m = MOOD[top];
-  if (secP > 0.20 && (topP - secP) < 0.18) {
-    return { emoji: (EMOJI[top] || "") + (EMOJI[second] || ""), label: m.label + " + " + second };
-  }
   return { emoji: m.emoji, label: m.label };
 }
 const VALENCE_W = { joy: 1, anger: -1, disgust: -1, fear: -1, sadness: -1, neutral: 0, surprise: 0 };
