@@ -154,6 +154,9 @@ function fuse(channels) {
 }
 /* DOM */
 const $ = (id) => document.getElementById(id);
+const setText = (el, v) => { if (el) el.textContent = v; };
+const setClass = (el, c, on) => { if (el) el.classList.toggle(c, on); };
+const setStyle = (el, k, v) => { if (el) el.style[k] = v; };
 const el = {
   video: $("video"), canvas: $("stage-canvas"),
   badgeState: $("badge-state"), stageBadge: $("stage-badge"), stageNote: $("stage-note"),

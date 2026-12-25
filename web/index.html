@@ -7,127 +7,63 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <header class="topbar">
+  <header class="topbar simple-top">
     <div class="brand">
       <div class="logo" aria-hidden="true">A</div>
       <div>
         <h1>AffectAR</h1>
-        <p>Live camera + voice tone + speech words → one emotion prediction</p>
+        <p>Live emotion prediction</p>
       </div>
     </div>
     <span class="badge" id="badge-state">Camera off</span>
   </header>
 
-  <main class="page">
-    <section class="card camera-card">
-      <div class="camera-top">
-        <div class="eyebrow">Live webcam</div>
-        <label class="toggle" title="Show avatar emotion based on prediction">
-          <input id="avatar-toggle" type="checkbox" checked>
-          <span class="toggle-ui"></span>
-          <span class="toggle-text">Avatar reaction</span>
-        </label>
-      </div>
+  <main class="simple-page">
+    <section class="card camera-card simple-camera">
       <div class="stage-wrap">
         <video id="video" playsinline muted autoplay></video>
         <canvas id="stage-canvas" width="960" height="540" aria-label="Live camera view"></canvas>
-        <div class="avatar-bubble" id="avatar-bubble">
-          <div class="avatar-emoji" id="avatar-emoji">😐🙂</div>
-          <div class="avatar-label" id="avatar-label">calm / neutral</div>
-          <div class="avatar-sub" id="avatar-sub">avatar shows predicted emotion</div>
-        </div>
         <div class="stage-top">
           <span id="stage-badge" class="chip chip-dark">Camera off</span>
           <span id="stage-note" class="chip chip-glass">Press Start camera</span>
         </div>
       </div>
-      <div class="controls">
+      <div class="controls simple-controls">
         <button id="btn-camera" class="btn btn-primary" type="button">Start camera</button>
         <button id="btn-mic" class="btn" type="button">Start mic</button>
-        <button id="btn-record" class="btn" type="button" disabled>Record 4s &amp; transcribe</button>
-        <label class="auto-label"><input id="auto-transcribe" type="checkbox" checked> Auto-transcribe every 4s (real-time words)</label>
+        <label class="auto-label"><input id="auto-transcribe" type="checkbox" checked> Auto-transcribe</label>
+        <button id="btn-record" class="btn btn-small hidden" type="button" disabled>Record</button>
         <span id="mic-status" class="muted">Mic off</span>
       </div>
-      <p class="fineprint">Avatar reaction is based on the <b>predicted emotion</b> (not a face-mirror). Face and voice tone are real-time. Speech-to-text uses your local router (SraVaani for Indic, Cohere for foreign) only when recording/auto-transcribe is on.</p>
     </section>
 
-    <section class="pred-grid">
-      <div class="card pred-card">
-        <div class="eyebrow">1. Face (camera)</div>
-        <div class="pred-main">
-          <span class="pred-emoji" id="face-emoji">😐</span>
-          <div>
-            <div class="pred-label" id="ch-face-label">waiting</div>
-            <div class="pred-sub" id="ch-face-q">camera off</div>
-          </div>
-        </div>
-        <div class="channel-bar"><i id="ch-face-fill"></i></div>
-        <div class="channel-note">Real-time face expression from webcam.</div>
+    <section class="card simple-result">
+      <div class="eyebrow">Predicted emotion</div>
+      <div class="big-pred">
+        <div class="big-emoji" id="emotion-emoji">😐🙂</div>
+        <div class="big-label" id="emotion-label">calm / neutral</div>
+        <div class="muted" id="emotion-sub" style="display:none">confidence 0%</div>
       </div>
-
-      <div class="card pred-card">
-        <div class="eyebrow">2. Voice tone (mic)</div>
-        <div class="pred-main">
-          <span class="pred-emoji" id="voice-emoji">🎙️</span>
-          <div>
-            <div class="pred-label" id="ch-voice-label">off</div>
-            <div class="pred-sub" id="ch-voice-q">mic off</div>
-          </div>
-        </div>
-        <div class="channel-bar voice"><i id="ch-voice-fill"></i></div>
-        <div class="channel-note">Real-time tone/prosody from mic (not words).</div>
-      </div>
-
-      <div class="card pred-card">
-        <div class="eyebrow">3. Speech words (router)</div>
-        <div class="pred-main">
-          <span class="pred-emoji" id="text-emoji">💬</span>
-          <div>
-            <div class="pred-label" id="ch-text-label">none</div>
-            <div class="pred-sub" id="ch-text-q">no words yet</div>
-          </div>
-        </div>
-        <div class="channel-bar text"><i id="ch-text-fill"></i></div>
-        <div class="channel-note" id="text-note">Auto-transcribes with SraVaani/Cohere when enabled.</div>
-        <div id="text-info" class="status-box small">No transcript yet.</div>
-        <details class="router-details">
-          <summary>Router settings</summary>
-          <div class="router-line">
-            <input id="router-url" type="url" value="http://127.0.0.1:8790" aria-label="Router URL" spellcheck="false">
-            <button id="btn-health" class="btn btn-small" type="button">Check</button>
-          </div>
-          <div class="router-grid">
-            <select id="router-mode" aria-label="Mode">
-              <option value="auto">Auto (Indic→SraVaani, other→Cohere)</option>
-              <option value="indic">Indic → SraVaani</option>
-              <option value="foreign">Foreign → Cohere</option>
-            </select>
-            <input id="router-lang" type="text" value="en" placeholder="en / hi / te" aria-label="Language" spellcheck="false">
-          </div>
-          <div id="router-status" class="status-box">Router not checked.</div>
-        </details>
-      </div>
-    </section>
-
-    <section class="card final-card">
-      <div class="eyebrow">Final combined prediction (used for avatar)</div>
-      <div class="final-row">
-        <div class="final-emoji" id="emotion-emoji">😐🙂</div>
-        <div>
-          <div class="final-label" id="emotion-label">calm / neutral</div>
-          <div class="muted" id="emotion-sub">base: neutral (7 emotions) · confidence 0%</div>
-        </div>
-        <div class="conf-wrap">
-          <div class="confidence-track"><i id="confidence-fill"></i></div>
-          <span id="low-conf" class="pill pill-warn hidden">low confidence</span>
-        </div>
-      </div>
-      <div id="conflict" class="conflict hidden">Mixed signals: inputs disagree.</div>
+      <div class="confidence-track" style="display:none"><i id="confidence-fill"></i></div>
+      <div id="conflict" class="conflict hidden" style="display:none">Mixed signals</div>
+      <div class="eyebrow" style="margin-top:14px">Emotion mix (struggling between)</div>
       <div id="prob-bars" class="prob-bars"></div>
+
+      <!-- hidden elements kept for JS compatibility -->
+      <div style="display:none">
+        <span id="low-conf"></span>
+        <span id="ch-face-label"></span><span id="ch-face-q"></span><i id="ch-face-fill"></i><span id="face-emoji"></span>
+        <span id="ch-voice-label"></span><span id="ch-voice-q"></span><i id="ch-voice-fill"></i><span id="voice-emoji"></span>
+        <span id="ch-text-label"></span><span id="ch-text-q"></span><i id="ch-text-fill"></i><span id="text-emoji"></span>
+        <div id="text-info"></div><div id="text-note"></div>
+        <input id="router-url" value="http://127.0.0.1:8790"><button id="btn-health"></button>
+        <select id="router-mode"><option value="auto">auto</option></select><input id="router-lang" value="en">
+        <div id="router-status"></div>
+        <input id="avatar-toggle" type="checkbox" checked>
+        <div id="avatar-bubble"><div id="avatar-emoji"></div><div id="avatar-label"></div><div id="avatar-sub"></div></div>
+      </div>
     </section>
   </main>
-
-  <footer><p><b>Note:</b> 7 base emotions only. Face + voice tone are real-time. Words come from SraVaani/Cohere transcription when Record/Auto-transcribe is used. This is a signal demo, not mind reading.</p></footer>
 
   <script src="./assets/face_full_base.js"></script>
   <script src="./assets/face_full.js"></script>
