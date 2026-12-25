@@ -218,6 +218,7 @@ const setText = (el, v) => { if (el) el.textContent = v; };
 const setClass = (el, c, on) => { if (el) el.classList.toggle(c, on); };
 const setStyle = (el, k, v) => { if (el) el.style[k] = v; };
 const el = {
+  voiceWave: $("voice-wave"),
   video: $("video"), canvas: $("stage-canvas"),
   badgeState: $("badge-state"), stageBadge: $("stage-badge"), stageNote: $("stage-note"),
   btnStart: $("btn-start"), statusLine: $("status-line"),
@@ -620,24 +621,28 @@ function drawVoiceWave() {
     g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
     return;
   }
-  const chunk = S._rolling[S._rolling.length - 1];
+  const chunk = (S._lastWaveBuf && S._lastWaveBuf.length) ? S._lastWaveBuf : (S._rolling[S._rolling.length - 1]);
   if (!chunk || !chunk.length) return;
   const step = Math.max(1, Math.floor(chunk.length / w));
   g.strokeStyle = '#79b7ff';
-  g.lineWidth = 2;
+  g.lineWidth = 2.5;
+  g.shadowColor = 'rgba(121,183,255,0.35)';
+  g.shadowBlur = 6;
   g.beginPath();
   for (let x=0; x<w; x++) {
-    const i = Math.min(chunk.length-1, x*step);
+    const i = Math.min(chunk.length-1, Math.floor(x*step));
     const v = Math.max(-1, Math.min(1, chunk[i] || 0));
     const y = (0.5 - v * 0.45) * h;
     if (x===0) g.moveTo(x,y); else g.lineTo(x,y);
   }
   g.stroke();
+  g.shadowBlur = 0;
 }
 function pumpVad() {
   if (!S.analyser || !S.micOn) return;
   const buf = new Float32Array(S.analyser.fftSize);
   S.analyser.getFloatTimeDomainData(buf);
+  S._lastWaveBuf = buf;
   let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
   const rms = Math.sqrt(sum / buf.length);
   const db = 20 * Math.log10(rms + 1e-8);
