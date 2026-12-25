@@ -3,19 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AffectAR · Live demo</title>
+  <title>AffectAR · Live Emotion Inference</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <header class="topbar simple-top">
-    <div class="brand">
-      <div class="logo" aria-hidden="true">A</div>
-      <div>
-        <h1>AffectAR <span style="font-size:12px;color:#9fb0d0;font-weight:600">v3</span></h1>
-        <p>Live emotion prediction (camera + voice)</p>
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">A</div>
+        <div class="brand-text">
+          <div class="brand-title">
+            <h1>AffectAR</h1>
+            <span class="version-tag">v3</span>
+          </div>
+          <p>Live emotion prediction · Camera + voice</p>
+        </div>
       </div>
+      <span class="badge" id="badge-state">Off</span>
     </div>
-    <span class="badge" id="badge-state">Off</span>
   </header>
 
   <main class="simple-page">
@@ -30,27 +35,41 @@
       </div>
       <div class="controls simple-controls">
         <button id="btn-start" class="btn btn-primary" type="button">Start</button>
-        <span id="status-line" class="muted">Camera + mic will start together.</span>
+        <span id="status-line" class="status-text">Camera and microphone start together.</span>
+      </div>
+
+      <div class="voice-wave-wrap">
+        <span class="muted" style="font-size:11px;min-width:34px">Voice</span>
+        <canvas id="voice-wave" width="720" height="44" aria-label="Voice activity"></canvas>
       </div>
     </section>
 
     <section class="card simple-result">
-      <div class="eyebrow">Predicted emotion</div>
-      <div class="big-pred">
-        <div class="big-emoji" id="emotion-emoji">😐</div>
-        <div class="big-label" id="emotion-label">neutral</div>
-        <div class="muted" id="emotion-sub" style="display:none">confidence 0%</div>
+      <div class="result-head">
+        <div class="eyebrow">Predicted emotion</div>
+        <div class="big-pred">
+          <div class="big-emoji" id="emotion-emoji"></div>
+          <div class="big-label" id="emotion-label">neutral</div>
+          <div class="muted" id="emotion-sub" style="display:none">confidence 0%</div>
+        </div>
+        <div class="confidence-track" style="display:none"><i id="confidence-fill"></i></div>
+        <div id="conflict" class="conflict hidden" style="display:none">Mixed signals</div>
       </div>
-      <div class="confidence-track" style="display:none"><i id="confidence-fill"></i></div>
-      <div id="conflict" class="conflict hidden" style="display:none">Mixed signals</div>
-      <div class="eyebrow" style="margin-top:14px">Emotion mix (struggling between)</div>
-      <div id="prob-bars" class="prob-bars"></div>
-      <div class="muted" style="margin-top:12px;font-size:11px" id="model-note">Face: HSEmotion ONNX · Voice: wav2vec2 SER ONNX</div>
+
+      <div class="divider" aria-hidden="true"></div>
+
+      <div class="result-bars">
+        <div class="eyebrow">Emotion distribution</div>
+        <div id="prob-bars" class="prob-bars"></div>
+      </div>
+
+      <div class="model-note" id="model-note">Face: HSEmotion ONNX · Voice: wav2vec2 SER ONNX</div>
 
       <!-- hidden compat elements -->
       <div style="display:none">
         <span id="low-conf"></span>
         <button id="btn-camera"></button><button id="btn-mic"></button><button id="btn-record"></button><button id="btn-health"></button>
+        <input id="text-input"><button id="btn-text"></button>
         <input id="auto-transcribe" type="checkbox"><span id="mic-status"></span>
         <span id="ch-face-label"></span><span id="ch-face-q"></span><i id="ch-face-fill"></i><span id="face-emoji"></span>
         <span id="ch-voice-label"></span><span id="ch-voice-q"></span><i id="ch-voice-fill"></i><span id="voice-emoji"></span>

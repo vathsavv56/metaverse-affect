@@ -220,6 +220,7 @@ const setStyle = (el, k, v) => { if (el) el.style[k] = v; };
 const el = {
   video: $("video"), canvas: $("stage-canvas"),
   badgeState: $("badge-state"), stageBadge: $("stage-badge"), stageNote: $("stage-note"),
+  btnStart: $("btn-start"), statusLine: $("status-line"),
   btnCamera: $("btn-camera"), btnMic: $("btn-mic"), btnRecord: $("btn-record"), micStatus: $("mic-status"),
   emotionEmoji: $("emotion-emoji"), emotionLabel: $("emotion-label"), emotionSub: $("emotion-sub"),
   lowConf: $("low-conf"), confidenceFill: $("confidence-fill"), conflict: $("conflict"), probBars: $("prob-bars"),
@@ -259,8 +260,8 @@ function resetState() {
 
 function setStatus(node, msg, kind = "") { node.className = "status-box" + (kind ? " " + kind : ""); node.textContent = msg; }
 
-function renderProbBars(probs) {
-  const top = argmax(probs);
+function renderProbBars(probs, highlightTop = true) {
+  const top = highlightTop ? argmax(probs) : -1;
   el.probBars.innerHTML = EMOTIONS.map((name, i) => {
     const p = probs[i] || 0;
     return `<div class="prob-row ${i === top ? "top" : ""}"><span>${name}</span><div class="track"><i style="width:${(p*100).toFixed(1)}%"></i></div><b>${Math.round(p*100)}%</b></div>`;
@@ -268,18 +269,29 @@ function renderProbBars(probs) {
 }
 
 function updateUI() {
+  const hasSignal = S.cameraOn || S.micOn || S.textQuality > 0.05;
   const shown = S.emaProbs || S.fusedProbs;
   const top = argmax(shown);
   const conf = shown[top];
   const label = S.displayedLabel || EMOTIONS[top];
   const mood = describeMood(shown);
-  el.emotionEmoji.textContent = mood.emoji;
-  el.emotionLabel.textContent = mood.label;
-  el.emotionSub.textContent = `base: ${label} (7 emotions)  confidence ${Math.round(conf * 100)}%  ${conf < 0.42 ? "uncertain" : "stable"}`;
-  el.confidenceFill.style.width = `${(conf * 100).toFixed(1)}%`;
-  el.lowConf.classList.toggle("hidden", conf >= 0.42);
-  el.conflict.classList.toggle("hidden", !S.conflict);
-  renderProbBars(shown);
+  if (hasSignal) {
+    el.emotionEmoji.textContent = mood.emoji;
+    el.emotionLabel.textContent = mood.label;
+    el.emotionSub.textContent = `base: ${label} (7 emotions)  confidence ${Math.round(conf * 100)}%  ${conf < 0.42 ? "uncertain" : "stable"}`;
+    el.confidenceFill.style.width = `${(conf * 100).toFixed(1)}%`;
+    el.lowConf.classList.toggle("hidden", conf >= 0.42);
+    el.conflict.classList.toggle("hidden", !S.conflict);
+    renderProbBars(shown, true);
+  } else {
+    el.emotionEmoji.textContent = "";
+    el.emotionLabel.textContent = "neutral";
+    el.emotionSub.textContent = "confidence 0%";
+    el.confidenceFill.style.width = "0%";
+    el.lowConf.classList.add("hidden");
+    el.conflict.classList.add("hidden");
+    renderProbBars(zeroVec(EMOTIONS.length), false);
+  }
 
   const fTop = argmax(S.faceProbs);
   const fLabel = EMOTIONS[fTop];
@@ -317,20 +329,24 @@ function updateUI() {
     }
   }
 
-  el.badgeState.textContent = S.cameraOn ? "Camera on" : "Camera off";
+  const live = S.cameraOn || S.micOn;
+  el.badgeState.textContent = live ? "Live" : "Off";
+  setClass(el.badgeState, "badge-ok", live);
+  setClass(el.stageBadge, "is-live", S.cameraOn);
 }
 function drawIdle() {
   const w = el.canvas.width, h = el.canvas.height;
   ctx.clearRect(0, 0, w, h);
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, "#18243d"); g.addColorStop(1, "#0b1222");
-  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = "#d7e3f7"; ctx.font = "20px Inter, sans-serif";
-  const msg = "Camera is off";
+  ctx.fillStyle = "#0d0d0f";
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#fafafa";
+  ctx.font = "500 18px -apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif";
+  const msg = "Camera inactive";
   ctx.fillText(msg, w / 2 - ctx.measureText(msg).width / 2, h / 2 - 8);
-  ctx.fillStyle = "#93a0b8"; ctx.font = "14px Inter, sans-serif";
-  const msg2 = "Click Start camera. Your face stays on this device.";
-  ctx.fillText(msg2, w / 2 - ctx.measureText(msg2).width / 2, h / 2 + 22);
+  ctx.fillStyle = "#71717a";
+  ctx.font = "13px -apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif";
+  const msg2 = "Press Start to enable local camera and microphone inference";
+  ctx.fillText(msg2, w / 2 - ctx.measureText(msg2).width / 2, h / 2 + 18);
 }
 
 function estimateLumaFromVideo(video) {
@@ -400,8 +416,8 @@ function stopCamera() {
   if (S.stream) { for (const t of S.stream.getTracks()) t.stop(); S.stream = null; }
   el.video.srcObject = null;
   el.btnCamera.textContent = "Start camera";
-  el.stageBadge.textContent = "Camera off";
-  el.stageNote.textContent = "Press Start camera";
+  el.stageBadge.textContent = "Off";
+  el.stageNote.textContent = "Press Start";
   drawIdle(); updateUI();
 }
 
@@ -493,32 +509,32 @@ function renderLiveFrame() {
   const ax = S.anchorX.step(anchor.x, dt, luma);
   const ay = S.anchorY.step(anchor.y, dt, luma);
   ctx.save();
-  ctx.strokeStyle = "#7fd0ff"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(ax * w - 14, ay * h); ctx.lineTo(ax * w + 14, ay * h); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(ax * w, ay * h - 14); ctx.lineTo(ax * w, ay * h + 14); ctx.stroke();
-  ctx.beginPath(); ctx.arc(ax * w, ay * h, 22, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = "rgba(250, 250, 250, 0.65)"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(ax * w - 12, ay * h); ctx.lineTo(ax * w + 12, ay * h); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(ax * w, ay * h - 12); ctx.lineTo(ax * w, ay * h + 12); ctx.stroke();
+  ctx.beginPath(); ctx.arc(ax * w, ay * h, 20, 0, Math.PI * 2); ctx.stroke();
   ctx.restore();
 
   const label = S.displayedLabel;
   const conf = (S.emaProbs || S.fusedProbs)[argmax(S.emaProbs || S.fusedProbs)];
   const mood = describeMood(S.emaProbs || S.fusedProbs);
-  const txt = `${mood.emoji} ${mood.label} (${Math.round(conf * 100)}%)`;
-  ctx.font = "bold 18px Inter, sans-serif";
+  const txt = `${mood.emoji ? mood.emoji + " " : ""}${mood.label} (${Math.round(conf * 100)}%)`;
+  ctx.font = "600 15px -apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif";
   const tw = ctx.measureText(txt).width;
-  ctx.fillStyle = "rgba(8,12,24,0.72)";
-  roundRect(14, h - 52, tw + 24, 38, 10); ctx.fill();
-  ctx.fillStyle = "#fff"; ctx.fillText(txt, 26, h - 27);
+  ctx.fillStyle = "rgba(9, 9, 11, 0.78)";
+  roundRect(14, h - 48, tw + 22, 34, 7); ctx.fill();
+  ctx.fillStyle = "#fafafa"; ctx.fillText(txt, 25, h - 26);
 
   if (found < 0.2) {
-    ctx.fillStyle = "rgba(255,176,32,0.95)"; ctx.font = "bold 14px Inter, sans-serif";
-    ctx.fillText("No face detected", 18, 34);
+    ctx.fillStyle = "#f59e0b"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif";
+    ctx.fillText("No face detected", 18, 46);
   }
   // small status
-  ctx.fillStyle = "rgba(220,230,245,0.75)"; ctx.font = "12px Inter, sans-serif";
-  const info = `face q ${S.faceQuality.toFixed(2)}  voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"}  words ${S.textQuality.toFixed(2)}`;
-  ctx.fillText(info, w - ctx.measureText(info).width - 14, h - 12);
+  ctx.fillStyle = "rgba(228, 228, 231, 0.75)"; ctx.font = "11.5px -apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif";
+  const info = `face ${S.faceQuality.toFixed(2)}  ·  voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"}`;
+  ctx.fillText(info, w - ctx.measureText(info).width - 14, h - 14);
 
-  el.stageNote.textContent = found < 0.2 ? "No face detected  move into frame" : (speaking ? "Voice detected (tone used). Words need Record/transcribe." : "Face detected. Mic tone is " + (S.micOn ? "on" : "off") + ".");
+  el.stageNote.textContent = found < 0.2 ? "No face detected — move into frame" : (speaking ? "Voice active" : "Tracking face" + (S.micOn ? " · Mic active" : ""));
   updateUI();
 }
 
@@ -573,6 +589,7 @@ function stopMic() {
   S.autoTranscribeOn = false;
   if (el.autoTranscribe) el.autoTranscribe.checked = false;
   if (S._voiceTimer) { clearInterval(S._voiceTimer); S._voiceTimer = null; }
+  drawVoiceWave();
   S.autoTranscribeOn = false;
   if (el.autoTranscribe) el.autoTranscribe.checked = false;
   if (S.micStream) { for (const t of S.micStream.getTracks()) t.stop(); S.micStream = null; }
@@ -585,6 +602,38 @@ function stopMic() {
   updateUI();
 }
 
+
+function drawVoiceWave() {
+  const c = el.voiceWave;
+  if (!c) return;
+  const g = c.getContext('2d');
+  const w = c.width, h = c.height;
+  g.clearRect(0,0,w,h);
+  // mid line
+  g.strokeStyle = 'rgba(120,150,200,0.25)';
+  g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
+
+  if (!S.micOn || !S._rolling || !S._rolling.length) {
+    g.strokeStyle = 'rgba(120,160,255,0.35)';
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
+    return;
+  }
+  const chunk = S._rolling[S._rolling.length - 1];
+  if (!chunk || !chunk.length) return;
+  const step = Math.max(1, Math.floor(chunk.length / w));
+  g.strokeStyle = '#79b7ff';
+  g.lineWidth = 2;
+  g.beginPath();
+  for (let x=0; x<w; x++) {
+    const i = Math.min(chunk.length-1, x*step);
+    const v = Math.max(-1, Math.min(1, chunk[i] || 0));
+    const y = (0.5 - v * 0.45) * h;
+    if (x===0) g.moveTo(x,y); else g.lineTo(x,y);
+  }
+  g.stroke();
+}
 function pumpVad() {
   if (!S.analyser || !S.micOn) return;
   const buf = new Float32Array(S.analyser.fftSize);
@@ -600,6 +649,7 @@ function pumpVad() {
   // v3: ONE voice model is wav2vec2 SER ONNX on backend (no prosody MLP).
   // VAD only adjusts quality when silent.
   if (S.vadSmooth < 0.08) S.voiceQuality = Math.max(0, S.voiceQuality * 0.97);
+  drawVoiceWave();
   setTimeout(pumpVad, 60);
 }
 
@@ -738,32 +788,46 @@ async function startAll() {
   try {
     if (!S.cameraOn) await startCamera();
     if (!S.micOn) await startMic();
-    if (el.btnStart) el.btnStart.textContent = "Stop";
-    if (el.statusLine) el.statusLine.textContent = "Running (camera + mic).";
+    const active = S.cameraOn || S.micOn;
+    if (el.btnStart) {
+      el.btnStart.textContent = active ? "Stop" : "Start";
+      el.btnStart.classList.toggle("is-active", active);
+    }
+    if (el.statusLine) {
+      if (S.cameraOn && S.micOn) el.statusLine.textContent = "Running (camera + mic).";
+      else if (S.cameraOn) el.statusLine.textContent = "Running (camera only; mic unavailable).";
+      else if (S.micOn) el.statusLine.textContent = "Running (mic only; camera unavailable).";
+      else el.statusLine.textContent = "Could not start camera or mic.";
+    }
+    updateUI();
   } finally { S._startingAll = false; }
 }
 function stopAll() {
   try { stopMic(); } catch {}
   try { stopCamera(); } catch {}
-  if (el.btnStart) el.btnStart.textContent = "Start";
+  if (el.btnStart) {
+    el.btnStart.textContent = "Start";
+    el.btnStart.classList.remove("is-active");
+  }
   if (el.statusLine) el.statusLine.textContent = "Stopped.";
+  updateUI();
 }
 if (el.btnStart) el.btnStart.addEventListener("click", () => { (S.cameraOn || S.micOn) ? stopAll() : startAll(); });
-el.btnCamera.addEventListener("click", () => { if (S.cameraOn) stopCamera(); else startCamera(); });
-el.btnMic.addEventListener("click", () => { if (S.micOn) stopMic(); else startMic(); });
-el.btnRecord.addEventListener("click", () => recordAndTranscribe({ auto: false }));
-el.autoTranscribe.addEventListener("change", () => {
+if (el.btnCamera) el.btnCamera.addEventListener("click", () => { if (S.cameraOn) stopCamera(); else startCamera(); });
+if (el.btnMic) el.btnMic.addEventListener("click", () => { if (S.micOn) stopMic(); else startMic(); });
+if (el.btnRecord) el.btnRecord.addEventListener("click", () => recordAndTranscribe({ auto: false }));
+if (el.autoTranscribe) el.autoTranscribe.addEventListener("change", () => {
   S.autoTranscribeOn = !!el.autoTranscribe.checked;
   if (S.autoTranscribeOn) {
     if (!S.micOn) startMic().then(() => { if (S.micOn) autoTranscribeLoop(); });
     else autoTranscribeLoop();
   }
 });
-el.btnText.addEventListener("click", () => applyText(el.textInput.value, "typed"));
-el.textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyText(el.textInput.value, "typed"); } });
-el.btnHealth.addEventListener("click", checkRouter);
+if (el.btnText) el.btnText.addEventListener("click", () => applyText(el.textInput?.value, "typed"));
+if (el.textInput) el.textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyText(el.textInput.value, "typed"); } });
+if (el.btnHealth) el.btnHealth.addEventListener("click", checkRouter);
 
-renderProbBars(uniform());
+renderProbBars(zeroVec(EMOTIONS.length), false);
 drawIdle();
 if (el.autoTranscribe) S.autoTranscribeOn = !!el.autoTranscribe.checked;
 updateUI();
