@@ -10,15 +10,15 @@ async function loadMediaPipe() {
 }
 
 const EMOTIONS = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"];
-const EMOJI = { anger: "≡ƒÿá", disgust: "≡ƒñó", fear: "≡ƒÿ¿", joy: "≡ƒÿä", neutral: "≡ƒÿÉ", sadness: "≡ƒÿó", surprise: "≡ƒÿ▓" };
+const EMOJI = { anger: "\uD83D\uDE20", disgust: "\uD83E\uDD22", fear: "\uD83D\uDE28", joy: "\uD83D\uDE04", neutral: "\uD83D\uDE10", sadness: "\uD83D\uDE22", surprise: "\uD83D\uDE32" };
 const MOOD = {
-  anger:    { emoji: "≡ƒÿá≡ƒöÑ", label: "angry / tense" },
-  disgust:  { emoji: "≡ƒñó≡ƒÿû", label: "disgusted / uncomfortable" },
-  fear:     { emoji: "≡ƒÿ¿≡ƒÿ░", label: "anxious / fearful" },
-  joy:      { emoji: "≡ƒÿäΓ£¿", label: "happy / positive" },
-  neutral:  { emoji: "≡ƒÿÉ≡ƒÖé", label: "calm / neutral" },
-  sadness:  { emoji: "≡ƒÿó≡ƒÆº", label: "sad / low" },
-  surprise: { emoji: "≡ƒÿ▓≡ƒÿ«", label: "surprised / alert" },
+  anger:    { emoji: "", label: "angry / tense" },
+  disgust:  { emoji: "", label: "disgusted / uncomfortable" },
+  fear:     { emoji: "", label: "anxious / fearful" },
+  joy:      { emoji: "", label: "happy / positive" },
+  neutral:  { emoji: "", label: "calm / neutral" },
+  sadness:  { emoji: "", label: "sad / low" },
+  surprise: { emoji: "", label: "surprised / alert" },
 };
 function describeMood(probs) {
   const idx = probs.map((p,i)=>[p,i]).sort((a,b)=>b[0]-a[0]);
@@ -27,7 +27,7 @@ function describeMood(probs) {
   const topP = idx[0][0], secP = idx[1][0];
   const m = MOOD[top];
   if (secP > 0.20 && (topP - secP) < 0.18) {
-    return { emoji: (EMOJI[top] || "≡ƒÿÉ") + (EMOJI[second] || ""), label: m.label + " + " + second };
+    return { emoji: (EMOJI[top] || "") + (EMOJI[second] || ""), label: m.label + " + " + second };
   }
   return { emoji: m.emoji, label: m.label };
 }
@@ -215,7 +215,7 @@ function updateUI() {
   const mood = describeMood(shown);
   el.emotionEmoji.textContent = mood.emoji;
   el.emotionLabel.textContent = mood.label;
-  el.emotionSub.textContent = `base: ${label} (7 emotions) · confidence ${Math.round(conf * 100)}% · ${conf < 0.42 ? "uncertain" : "stable"}`;
+  el.emotionSub.textContent = `base: ${label} (7 emotions)  confidence ${Math.round(conf * 100)}%  ${conf < 0.42 ? "uncertain" : "stable"}`;
   el.confidenceFill.style.width = `${(conf * 100).toFixed(1)}%`;
   el.lowConf.classList.toggle("hidden", conf >= 0.42);
   el.conflict.classList.toggle("hidden", !S.conflict);
@@ -227,7 +227,7 @@ function updateUI() {
   el.chFaceQ.textContent = S.cameraOn ? `quality ${S.faceQuality.toFixed(2)}` : "camera off";
   el.chFaceFill.style.width = `${(S.cameraOn ? S.faceProbs[fTop] : 0) * 100}%`;
   el.chFaceFill.style.opacity = String(0.25 + 0.75 * S.faceQuality);
-  if (el.faceEmoji) el.faceEmoji.textContent = S.cameraOn ? (EMOJI[fLabel] || "😐") : "📷";
+  if (el.faceEmoji) el.faceEmoji.textContent = S.cameraOn ? (EMOJI[fLabel] || "\uD83D\uDE10") : "\uD83D\uDCF7";
 
   const vTop = argmax(S.voiceProbs);
   const voiceActive = S.voiceQuality > 0.08;
@@ -236,7 +236,7 @@ function updateUI() {
   el.chVoiceQ.textContent = S.micOn ? `signal ${S.voiceQuality.toFixed(2)}` : "mic off";
   el.chVoiceFill.style.width = `${(voiceActive ? S.voiceProbs[vTop] : 0) * 100}%`;
   el.chVoiceFill.style.opacity = voiceActive ? "1" : "0.25";
-  if (el.voiceEmoji) el.voiceEmoji.textContent = S.micOn ? (voiceActive ? (EMOJI[vLabel] || "🎙️") : "🎙️") : "🔇";
+  if (el.voiceEmoji) el.voiceEmoji.textContent = S.micOn ? (voiceActive ? (EMOJI[vLabel] || "\uD83C\uDF99\uFE0F") : "\uD83C\uDF99\uFE0F") : "\uD83D\uDD07";
 
   const tTop = argmax(S.textProbs);
   const textActive = S.textQuality > 0.05;
@@ -245,7 +245,7 @@ function updateUI() {
   el.chTextQ.textContent = textActive ? "active" : "no words yet";
   el.chTextFill.style.width = `${(textActive ? S.textProbs[tTop] : 0) * 100}%`;
   el.chTextFill.style.opacity = textActive ? "1" : "0.25";
-  if (el.textEmoji) el.textEmoji.textContent = textActive ? (EMOJI[tLabel] || "💬") : "💬";
+  if (el.textEmoji) el.textEmoji.textContent = textActive ? (EMOJI[tLabel] || "\uD83D\uDCAC") : "\uD83D\uDCAC";
 
   if (el.avatarBubble) {
     const show = !el.avatarToggle || el.avatarToggle.checked;
@@ -445,10 +445,10 @@ function renderLiveFrame() {
   }
   // small status
   ctx.fillStyle = "rgba(220,230,245,0.75)"; ctx.font = "12px Inter, sans-serif";
-  const info = `face q ${S.faceQuality.toFixed(2)} ┬╖ voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"} ┬╖ words ${S.textQuality.toFixed(2)}`;
+  const info = `face q ${S.faceQuality.toFixed(2)}  voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"}  words ${S.textQuality.toFixed(2)}`;
   ctx.fillText(info, w - ctx.measureText(info).width - 14, h - 12);
 
-  el.stageNote.textContent = found < 0.2 ? "No face detected ΓÇö move into frame" : (speaking ? "Voice detected (tone used). Words need Record/transcribe." : "Face detected. Mic tone is " + (S.micOn ? "on" : "off") + ".");
+  el.stageNote.textContent = found < 0.2 ? "No face detected  move into frame" : (speaking ? "Voice detected (tone used). Words need Record/transcribe." : "Face detected. Mic tone is " + (S.micOn ? "on" : "off") + ".");
   updateUI();
 }
 
@@ -626,7 +626,7 @@ function applyText(text, source) {
   S.textAt = performance.now() / 1000;
   const top = EMOTIONS[argmax(res.probs)];
   const conf = Math.round(Math.max(...res.probs) * 100);
-  setStatus(el.textInfo, `Words (${source}): "${S.textSnippet}" ΓåÆ ${top} (${conf}%).`, "ok");
+  setStatus(el.textInfo, `Words (${source}): "${S.textSnippet}"  ${top} (${conf}%).`, "ok");
   updateUI();
 }
 
