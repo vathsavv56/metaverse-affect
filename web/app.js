@@ -219,6 +219,8 @@ const setClass = (el, c, on) => { if (el) el.classList.toggle(c, on); };
 const setStyle = (el, k, v) => { if (el) el.style[k] = v; };
 const el = {
   voiceWave: $("voice-wave"),
+  btnViewCamera: $("btn-view-camera"), btnViewAvatar: $("btn-view-avatar"),
+  cameraWrap: $("camera-wrap"), avatarWrap: $("avatar-wrap"), avatarCanvas: $("avatar-canvas"),
   video: $("video"), canvas: $("stage-canvas"),
   badgeState: $("badge-state"), stageBadge: $("stage-badge"), stageNote: $("stage-note"),
   btnStart: $("btn-start"), statusLine: $("status-line"),
@@ -276,6 +278,7 @@ function updateUI() {
   const conf = shown[top];
   const label = S.displayedLabel || EMOTIONS[top];
   const mood = describeMood(shown);
+  pushEmotionToAvatar(label);
   if (hasSignal) {
     el.emotionEmoji.textContent = mood.emoji;
     el.emotionLabel.textContent = mood.label;
@@ -818,6 +821,8 @@ function stopAll() {
   updateUI();
 }
 if (el.btnStart) el.btnStart.addEventListener("click", () => { (S.cameraOn || S.micOn) ? stopAll() : startAll(); });
+if (el.btnViewCamera) el.btnViewCamera.addEventListener("click", () => setViewMode('camera'));
+if (el.btnViewAvatar) el.btnViewAvatar.addEventListener("click", () => setViewMode('avatar'));
 if (el.btnCamera) el.btnCamera.addEventListener("click", () => { if (S.cameraOn) stopCamera(); else startCamera(); });
 if (el.btnMic) el.btnMic.addEventListener("click", () => { if (S.micOn) stopMic(); else startMic(); });
 if (el.btnRecord) el.btnRecord.addEventListener("click", () => recordAndTranscribe({ auto: false }));

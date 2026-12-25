@@ -25,13 +25,24 @@
 
   <main class="simple-page">
     <section class="card camera-card simple-camera">
-      <div class="stage-wrap">
+      <div class="view-toggle-row">
+        <div class="view-toggle">
+          <button id="btn-view-camera" class="btn btn-small btn-toggle active" type="button">Camera</button>
+          <button id="btn-view-avatar" class="btn btn-small btn-toggle" type="button">Avatar</button>
+        </div>
+        <span class="muted" style="font-size:11px">Avatar reacts to detected emotion</span>
+      </div>
+      <div class="stage-wrap" id="camera-wrap">
         <video id="video" playsinline muted autoplay></video>
         <canvas id="stage-canvas" width="960" height="540" aria-label="Live camera view"></canvas>
         <div class="stage-top">
           <span id="stage-badge" class="chip chip-dark">Off</span>
           <span id="stage-note" class="chip chip-glass">Press Start</span>
         </div>
+      </div>
+      <div class="stage-wrap avatar-wrap" id="avatar-wrap" style="display:none">
+        <canvas id="avatar-canvas" aria-label="Emotion avatar"></canvas>
+        <div class="avatar-loading" id="avatar-loading">Loading avatar...</div>
       </div>
       <div class="controls simple-controls">
         <button id="btn-start" class="btn btn-primary" type="button">Start</button>
@@ -83,6 +94,27 @@
     </section>
   </main>
 
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import { initAvatar } from './avatar.js';
+    const canvas = document.getElementById('avatar-canvas');
+    const loading = document.getElementById('avatar-loading');
+    try {
+      window.__avatar = await initAvatar(canvas);
+      if (loading) loading.style.display = 'none';
+      window.__avatarReady = true;
+    } catch (e) {
+      console.error('Avatar load failed', e);
+      if (loading) loading.textContent = 'Avatar failed to load (check internet for Three.js CDN).';
+    }
+  </script>
   <script src="./assets/face_full_base.js"></script>
   <script src="./assets/face_full.js"></script>
   <script src="./assets/face_safe.js"></script>
