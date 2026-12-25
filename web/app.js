@@ -69,6 +69,33 @@ function faceVector(blendshapes) {
   return BLENDSHAPE_NAMES.map((n) => Number(byName[n] || 0));
 }
 
+// v2: ONE pretrained face model via local backend (EmotiEffLib/HSEmotion enet_b0_8 ONNX)
+async function predictFaceBackend() {
+  if (!S.cameraOn || !S.video || S.video.readyState < 2) return null;
+  const base = (el.routerUrl?.value || "http://127.0.0.1:8790").replace(/\/+$/, "");
+  const now = performance.now();
+  if (now - (S._lastFaceReqTs || 0) < 800) return S._lastFaceBackend || null;
+  if (S._faceReqBusy) return S._lastFaceBackend || null;
+  S._lastFaceReqTs = now;
+  S._faceReqBusy = true;
+  try {
+    const w = 320, h = 240;
+    if (!S._faceCanvas) { S._faceCanvas = document.createElement('canvas'); S._faceCanvas.width = w; S._faceCanvas.height = h; }
+    const ctx = S._faceCanvas.getContext('2d');
+    ctx.drawImage(S.video, 0, 0, w, h);
+    const blob = await new Promise(res => S._faceCanvas.toBlob(res, 'image/jpeg', 0.75));
+    if (!blob) return null;
+    const fd = new FormData();
+    fd.append('file', blob, 'frame.jpg');
+    const r = await fetch(base + '/api/predict_face', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j && j.ok && Array.isArray(j.probs)) { S._lastFaceBackend = j; S._faceBackendOk = true; return j; }
+    S._faceBackendOk = false;
+    return null;
+  } catch (e) { S._faceBackendOk = false; return null; }
+  finally { S._faceReqBusy = false; }
+}
+
 /* text scorer */
 const TOKEN_RE = /[A-Za-z0-9_']+|[^\w\s]/gu;
 function tokenize(text) { return (String(text || "").toLowerCase().match(TOKEN_RE) || []); }
@@ -383,12 +410,22 @@ function renderLiveFrame() {
   }
 
   const speaking = S.vadSmooth > 0.22;
-  const faceModel = speaking ? FACE_MODEL_SAFE : FACE_MODEL;
-  const faceInput = speaking ? FACE_MODEL_SAFE.input_names.map((n) => poseVec[BLENDSHAPE_NAMES.indexOf(n)] || 0) : poseVec;
-  S.faceProbs = mlpProbs(faceModel, faceInput, true);
+  // v2: ONE face model = EmotiEffLib/HSEmotion enet_b0_8 ONNX (backend). Fallback to old blendshape MLP only if backend unavailable.
   let fq = clamp(found, 0, 1) * (0.25 + 0.75 * clamp(luma / 0.55, 0, 1));
-  if (speaking) fq *= 0.72; // speaking makes mouth cues less reliable
+  if (speaking) fq *= 0.85; // mouth motion less reliable while speaking
   S.faceQuality = fq;
+
+  if (S._faceBackendOk && S._lastFaceBackend && Array.isArray(S._lastFaceBackend.probs)) {
+    S.faceProbs = S._lastFaceBackend.probs;
+    S.faceModelName = 'v2: HSEmotion enet_b0_8 (ONNX)';
+  } else {
+    const faceModel = speaking ? FACE_MODEL_SAFE : FACE_MODEL;
+    const faceInput = speaking ? FACE_MODEL_SAFE.input_names.map((n) => poseVec[BLENDSHAPE_NAMES.indexOf(n)] || 0) : poseVec;
+    S.faceProbs = mlpProbs(faceModel, faceInput, true);
+    S.faceModelName = 'v1: blendshape MLP (fallback)';
+  }
+  // trigger async backend update (rate-limited inside)
+  predictFaceBackend().then((j) => { if (j && j.ok) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
 
   // voice tone decay when not speaking
   if (!speaking) S.voiceQuality = Math.max(0, S.voiceQuality * 0.95);

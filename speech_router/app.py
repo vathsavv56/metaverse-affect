@@ -15,6 +15,9 @@ from .hex_client import HexBackend
 from .schemas import ModeState, ModeUpdate, TranscribeResponse
 from .service import SpeechService
 
+# Optional v2 face emotion model (one model). Loaded lazily.
+_FACE = {"sess": None, "labels": None}
+
 
 def create_app(settings: Settings | None = None, *, hex_client: HexBackend | None = None) -> FastAPI:
     """Create the FastAPI application.
@@ -97,6 +100,66 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
             )
         result = service.transcribe(audio, mode=mode, language=language, model=model, provider=provider)
         return TranscribeResponse(**result)
+
+    @app.post("/api/predict_face")
+    def predict_face(
+        file: UploadFile = File(..., description="Face image (jpg/png). Cropped face or full frame."),
+    ) -> dict[str, Any]:
+        """v2: ONE pretrained face emotion model (EmotiEffLib/HSEmotion enet_b0_8 ONNX)."""
+        import io
+        try:
+            import numpy as np
+            from PIL import Image
+            import onnxruntime as ort
+        except Exception as e:
+            return {"ok": False, "error": f"missing dependency: {e}"}
+
+        if _FACE["sess"] is None:
+            from pathlib import Path
+            model_path = Path(__file__).resolve().parent.parent / "models" / "enet_b0_8_best_vgaf.onnx"
+            if not model_path.exists():
+                return {"ok": False, "error": f"model not found: {model_path}"}
+            _FACE["sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+            # AffectNet 8-class order used by HSEmotion enet_b0_8
+            _FACE["labels8"] = ["anger", "contempt", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
+
+        try:
+            raw = file.file.read()
+        finally:
+            file.file.close()
+        try:
+            img = Image.open(io.BytesIO(raw)).convert("RGB").resize((224, 224))
+        except Exception as e:
+            return {"ok": False, "error": f"bad image: {e}"}
+
+        x = np.asarray(img).astype(np.float32) / 255.0
+        # ImageNet normalization (HSEmotion/EmotiEffLib preprocessing)
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        x = (x - mean) / std
+        x = np.transpose(x, (2, 0, 1))[None, ...]  # NCHW
+        sess = _FACE["sess"]
+        inp = sess.get_inputs()[0].name
+        logits = sess.run(None, {inp: x})[0][0]
+        # softmax
+        ex = np.exp(logits - np.max(logits))
+        probs8 = (ex / ex.sum()).tolist()
+        labels8 = _FACE["labels8"]
+        p8 = dict(zip(labels8, probs8))
+        # map to app's 7 classes (drop contempt, renormalize)
+        labels7 = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
+        raw7 = np.array([p8[k] for k in labels7], dtype=np.float32)
+        s = float(raw7.sum()) or 1.0
+        probs7 = (raw7 / s).tolist()
+        top = int(np.argmax(raw7))
+        return {
+            "ok": True,
+            "model": "enet_b0_8_best_vgaf.onnx (HSEmotion/EmotiEffLib)",
+            "labels": labels7,
+            "probs": probs7,
+            "top": labels7[top],
+            "confidence": float(probs7[top]),
+        }
 
     return app
 
