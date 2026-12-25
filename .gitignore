@@ -1,0 +1,24 @@
+# local reference material (not part of the project)
+*.pdf
+*.docx
+OPENCODE_FREE_MODEL_STRATEGY.md
+.codespace-name
+
+# local/remote artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+.env*
+*.pem
+remote-results/
+data/
+models/
+*.wav
+*.mp3
+*.mp4
+*.zip
+*.gguf
+*.onnx
+!paper/*.pdf

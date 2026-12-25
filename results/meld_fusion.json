@@ -1,0 +1,321 @@
+{
+  "n_train": 9988,
+  "n_test": 2610,
+  "text_model": {
+    "vocab": 4000,
+    "temperature": 1.157008316185533,
+    "goemotions_dev_f1": null
+  },
+  "prosody_model": {
+    "hidden": [
+      32,
+      16
+    ],
+    "temperature": 1.409871874735321,
+    "n_params": 1063,
+    "features": [
+      "log_rms_mean",
+      "log_rms_std",
+      "zcr_mean",
+      "zcr_std",
+      "centroid_mean",
+      "centroid_std",
+      "rolloff85_mean",
+      "flatness_mean",
+      "flux_mean",
+      "flux_std",
+      "bandwidth_mean",
+      "spectral_entropy_mean"
+    ]
+  },
+  "test_duration_s": {
+    "mean": 3.3968465996168584,
+    "median": 2.6026875
+  },
+  "conditions": {
+    "clean": {
+      "added_noise_snr_db": null,
+      "estimated_snr_db_mean": 21.821057748874548,
+      "estimated_snr_db_median": 22.145311970127242,
+      "q_audio_mean": 0.9004105355525586,
+      "models": {
+        "audio_only": {
+          "accuracy": 0.4567049808429119,
+          "macro_f1": 0.14459840631152673,
+          "weighted_f1": 0.35354769422889876,
+          "n": 2610,
+          "ece": 0.088059252024576
+        },
+        "text_only": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.19331545416949322
+        },
+        "fused_equal": {
+          "accuracy": 0.44559386973180076,
+          "macro_f1": 0.240933656995526,
+          "weighted_f1": 0.41010406564540486,
+          "n": 2610,
+          "ece": 0.018560380964781534,
+          "mean_weight_text": 0.5,
+          "mean_weight_audio": 0.5,
+          "macro_f1_ci95": [
+            0.240933656995526,
+            0.22220750360749505,
+            0.2600869005068011
+          ]
+        },
+        "fused_entropy": {
+          "accuracy": 0.42375478927203064,
+          "macro_f1": 0.24218586409163648,
+          "weighted_f1": 0.39842621948238843,
+          "n": 2610,
+          "ece": 0.09407178088503194,
+          "mean_weight_text": 0.719829713680645,
+          "mean_weight_audio": 0.2801702863193551
+        },
+        "fused_quality": {
+          "accuracy": 0.44329501915708813,
+          "macro_f1": 0.2431701545445079,
+          "weighted_f1": 0.40990092421310886,
+          "n": 2610,
+          "ece": 0.015915155899031582,
+          "mean_weight_text": 0.5326027650964765,
+          "mean_weight_audio": 0.4673972349035235
+        },
+        "fused_quality_entropy": {
+          "accuracy": 0.4222222222222222,
+          "macro_f1": 0.24289425178879734,
+          "weighted_f1": 0.3977016868032071,
+          "n": 2610,
+          "ece": 0.10016144675078772,
+          "mean_weight_text": 0.7433626642482285,
+          "mean_weight_audio": 0.2566373357517715,
+          "macro_f1_ci95": [
+            0.24289425178879734,
+            0.22369718513974746,
+            0.26175583032911015
+          ]
+        },
+        "fused_quality_entropy_audio_missing": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.19324283032130943,
+          "mean_weight_text": 0.9997353738405124
+        }
+      }
+    },
+    "snr20": {
+      "added_noise_snr_db": 20.0,
+      "estimated_snr_db_mean": 18.93000613314008,
+      "estimated_snr_db_median": 20.097423354126008,
+      "q_audio_mean": 0.8835822927227066,
+      "models": {
+        "audio_only": {
+          "accuracy": 0.4486590038314176,
+          "macro_f1": 0.16312638303732352,
+          "weighted_f1": 0.3765269069703561,
+          "n": 2610,
+          "ece": 0.07258983305538465
+        },
+        "text_only": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.19331545416949322
+        },
+        "fused_equal": {
+          "accuracy": 0.43524904214559385,
+          "macro_f1": 0.23368754302625114,
+          "weighted_f1": 0.4037537121672435,
+          "n": 2610,
+          "ece": 0.011627640639685662,
+          "mean_weight_text": 0.5,
+          "mean_weight_audio": 0.5
+        },
+        "fused_entropy": {
+          "accuracy": 0.4279693486590038,
+          "macro_f1": 0.23697104184793188,
+          "weighted_f1": 0.40119080514338523,
+          "n": 2610,
+          "ece": 0.07691937997806278,
+          "mean_weight_text": 0.6601364079721865,
+          "mean_weight_audio": 0.3398635920278136
+        },
+        "fused_quality": {
+          "accuracy": 0.4363984674329502,
+          "macro_f1": 0.23907918318593693,
+          "weighted_f1": 0.4069377444768002,
+          "n": 2610,
+          "ece": 0.0169704435471968,
+          "mean_weight_text": 0.5375604495039197,
+          "mean_weight_audio": 0.4624395504960803
+        },
+        "fused_quality_entropy": {
+          "accuracy": 0.42873563218390803,
+          "macro_f1": 0.23976698865214593,
+          "weighted_f1": 0.40207934899835096,
+          "n": 2610,
+          "ece": 0.08367003094389268,
+          "mean_weight_text": 0.6905850323443782,
+          "mean_weight_audio": 0.3094149676556217
+        },
+        "fused_quality_entropy_audio_missing": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.19324643686113752,
+          "mean_weight_text": 0.9997353738405124
+        }
+      }
+    },
+    "snr10": {
+      "added_noise_snr_db": 10.0,
+      "estimated_snr_db_mean": 12.905285744799482,
+      "estimated_snr_db_median": 13.528930296104221,
+      "q_audio_mean": 0.64545624115226,
+      "models": {
+        "audio_only": {
+          "accuracy": 0.4590038314176245,
+          "macro_f1": 0.1266712509703798,
+          "weighted_f1": 0.3415252753785011,
+          "n": 2610,
+          "ece": 0.061002617373869576
+        },
+        "text_only": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.19331545416949322
+        },
+        "fused_equal": {
+          "accuracy": 0.4685823754789272,
+          "macro_f1": 0.22738643688993612,
+          "weighted_f1": 0.41658968845458233,
+          "n": 2610,
+          "ece": 0.01640834970340832,
+          "mean_weight_text": 0.5,
+          "mean_weight_audio": 0.5
+        },
+        "fused_entropy": {
+          "accuracy": 0.46283524904214557,
+          "macro_f1": 0.2294184747367889,
+          "weighted_f1": 0.41495984999816715,
+          "n": 2610,
+          "ece": 0.060602206210288306,
+          "mean_weight_text": 0.5383430188948298,
+          "mean_weight_audio": 0.46165698110517017
+        },
+        "fused_quality": {
+          "accuracy": 0.446360153256705,
+          "macro_f1": 0.23234119496191785,
+          "weighted_f1": 0.4084026464290474,
+          "n": 2610,
+          "ece": 0.05134258052717967,
+          "mean_weight_text": 0.6118964102039065,
+          "mean_weight_audio": 0.38810358979609355
+        },
+        "fused_quality_entropy": {
+          "accuracy": 0.44904214559386973,
+          "macro_f1": 0.23139435371566033,
+          "weighted_f1": 0.4093448350805805,
+          "n": 2610,
+          "ece": 0.08477868512907666,
+          "mean_weight_text": 0.6429588823360428,
+          "mean_weight_audio": 0.3570411176639572
+        },
+        "fused_quality_entropy_audio_missing": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.1932622719495423,
+          "mean_weight_text": 0.9997353738405124
+        }
+      }
+    },
+    "snr0": {
+      "added_noise_snr_db": 0.0,
+      "estimated_snr_db_mean": 4.128604610993295,
+      "estimated_snr_db_median": 4.294876914420498,
+      "q_audio_mean": 0.20809069535435223,
+      "models": {
+        "audio_only": {
+          "accuracy": 0.4777777777777778,
+          "macro_f1": 0.09254174397031541,
+          "weighted_f1": 0.31173448773448775,
+          "n": 2610,
+          "ece": 0.13201502674085314
+        },
+        "text_only": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.19331545416949322
+        },
+        "fused_equal": {
+          "accuracy": 0.4804597701149425,
+          "macro_f1": 0.21484394782470403,
+          "weighted_f1": 0.4086262696802244,
+          "n": 2610,
+          "ece": 0.02708920175670767,
+          "mean_weight_text": 0.5,
+          "mean_weight_audio": 0.5,
+          "macro_f1_ci95": [
+            0.21484394782470403,
+            0.20015063388425539,
+            0.2295073238087485
+          ]
+        },
+        "fused_entropy": {
+          "accuracy": 0.4812260536398467,
+          "macro_f1": 0.21579998527913427,
+          "weighted_f1": 0.40963084449038595,
+          "n": 2610,
+          "ece": 0.05780733244736368,
+          "mean_weight_text": 0.4594512920574521,
+          "mean_weight_audio": 0.5405487079425478
+        },
+        "fused_quality": {
+          "accuracy": 0.4157088122605364,
+          "macro_f1": 0.2352544271571038,
+          "weighted_f1": 0.38909516838228364,
+          "n": 2610,
+          "ece": 0.13427384029050088,
+          "mean_weight_text": 0.830052035071801,
+          "mean_weight_audio": 0.16994796492819886
+        },
+        "fused_quality_entropy": {
+          "accuracy": 0.42911877394636017,
+          "macro_f1": 0.23397479079746514,
+          "weighted_f1": 0.39634338383190926,
+          "n": 2610,
+          "ece": 0.13242929957132044,
+          "mean_weight_text": 0.7966801326912186,
+          "mean_weight_audio": 0.2033198673087813,
+          "macro_f1_ci95": [
+            0.23397479079746514,
+            0.2166265247956652,
+            0.25310693326773687
+          ]
+        },
+        "fused_quality_entropy_audio_missing": {
+          "accuracy": 0.39808429118773947,
+          "macro_f1": 0.2374104073928228,
+          "weighted_f1": 0.3815168941138712,
+          "n": 2610,
+          "ece": 0.19326686983585842,
+          "mean_weight_text": 0.9997353738405124
+        }
+      }
+    }
+  }
+}

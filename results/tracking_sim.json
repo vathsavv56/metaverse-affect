@@ -1,0 +1,193 @@
+{
+  "simulation": {
+    "fps": 30.0,
+    "duration_s": 12.0,
+    "still_s": 6.0,
+    "motion_s": 6.0,
+    "motion_hz": 0.5,
+    "amplitude_px": 89.60000000000001,
+    "screen_width_px": 1280.0,
+    "luma_bright": 0.55,
+    "luma_dim": 0.15,
+    "sigma_px_bright": 1.3074999999999999,
+    "sigma_px_dim": 2.8674999999999997,
+    "objective": "jitter_px + 0.015 * lag_ms",
+    "calibration": {
+      "c0": 0.0030004654158321408,
+      "c1": 0.012638966001189226,
+      "table": [
+        {
+          "luma": 0.1,
+          "sigma_speed": 0.013428691901372854
+        },
+        {
+          "luma": 0.15000000000000002,
+          "sigma_speed": 0.011984930496820754
+        },
+        {
+          "luma": 0.2,
+          "sigma_speed": 0.01112552187465042
+        },
+        {
+          "luma": 0.25,
+          "sigma_speed": 0.009854378070112343
+        },
+        {
+          "luma": 0.30000000000000004,
+          "sigma_speed": 0.009342873135977314
+        },
+        {
+          "luma": 0.35,
+          "sigma_speed": 0.008322266342063265
+        },
+        {
+          "luma": 0.4,
+          "sigma_speed": 0.007518063816661519
+        },
+        {
+          "luma": 0.45000000000000007,
+          "sigma_speed": 0.006789802491065917
+        },
+        {
+          "luma": 0.5,
+          "sigma_speed": 0.006182659078971719
+        },
+        {
+          "luma": 0.55,
+          "sigma_speed": 0.005719452194320238
+        },
+        {
+          "luma": 0.6,
+          "sigma_speed": 0.0050152551277353585
+        },
+        {
+          "luma": 0.65,
+          "sigma_speed": 0.004485273936233663
+        }
+      ]
+    },
+    "t3_params": {
+      "f0": 3.0,
+      "beta": 60.0
+    },
+    "t4_params": {
+      "f0": 3.0,
+      "beta": 60.0,
+      "kappa": 0.15,
+      "k": 2.2
+    },
+    "calibration_seeds": {
+      "bright": [
+        101,
+        102,
+        103
+      ],
+      "dim": [
+        201,
+        202,
+        203
+      ]
+    },
+    "test_seeds": {
+      "bright": [
+        301,
+        302,
+        303,
+        304,
+        305
+      ],
+      "dim": [
+        401,
+        402,
+        403,
+        404,
+        405
+      ]
+    }
+  },
+  "setups": {
+    "T1_none": {
+      "params": null,
+      "bright": {
+        "jitter_rms_px_mean": 1.7989144531746528,
+        "jitter_rms_px_std": 0.11498283618101195,
+        "phase_lag_ms_mean": 0.0,
+        "phase_lag_ms_std": 0.0,
+        "motion_rmse_px_mean": 1.8295762216724185
+      },
+      "dim": {
+        "jitter_rms_px_mean": 4.058957447008651,
+        "jitter_rms_px_std": 0.062252865272663105,
+        "phase_lag_ms_mean": 0.0,
+        "phase_lag_ms_std": 0.0,
+        "motion_rmse_px_mean": 4.085837499564131
+      },
+      "throughput_fps_py": Infinity
+    },
+    "T2_mindar_default": {
+      "params": {
+        "f0": 1.0,
+        "beta": 1.0
+      },
+      "bright": {
+        "jitter_rms_px_mean": 0.5412335680499621,
+        "jitter_rms_px_std": 0.03329127086913475,
+        "phase_lag_ms_mean": 133.33333333333334,
+        "phase_lag_ms_std": 0.0,
+        "motion_rmse_px_mean": 26.26284848022623
+      },
+      "dim": {
+        "jitter_rms_px_mean": 1.2469668638664089,
+        "jitter_rms_px_std": 0.1460846328247975,
+        "phase_lag_ms_mean": 133.33333333333334,
+        "phase_lag_ms_std": 0.0,
+        "motion_rmse_px_mean": 26.431826985729487
+      },
+      "throughput_fps_py": 96842.9207064195
+    },
+    "T3_fixed_tuned": {
+      "params": {
+        "f0": 3.0,
+        "beta": 60.0
+      },
+      "bright": {
+        "jitter_rms_px_mean": 0.9303216945388944,
+        "jitter_rms_px_std": 0.07664352045032409,
+        "phase_lag_ms_mean": 0.0,
+        "phase_lag_ms_std": 0.0,
+        "motion_rmse_px_mean": 3.78043155073845
+      },
+      "dim": {
+        "jitter_rms_px_mean": 2.276478012603372,
+        "jitter_rms_px_std": 0.09476403862068396,
+        "phase_lag_ms_mean": 6.666666666666667,
+        "phase_lag_ms_std": 13.333333333333334,
+        "motion_rmse_px_mean": 4.613628599338339
+      },
+      "throughput_fps_py": 99286.46116732455
+    },
+    "T4_quality_aware": {
+      "params": {
+        "f0": 3.0,
+        "beta": 60.0,
+        "kappa": 0.15,
+        "k": 2.2
+      },
+      "bright": {
+        "jitter_rms_px_mean": 0.8691984443607381,
+        "jitter_rms_px_std": 0.07052620496080794,
+        "phase_lag_ms_mean": 6.666666666666667,
+        "phase_lag_ms_std": 13.333333333333334,
+        "motion_rmse_px_mean": 4.126962282222804
+      },
+      "dim": {
+        "jitter_rms_px_mean": 1.2033906157665166,
+        "jitter_rms_px_std": 0.16050212935579095,
+        "phase_lag_ms_mean": 33.333333333333336,
+        "phase_lag_ms_std": 0.0,
+        "motion_rmse_px_mean": 7.9159683586864755
+      },
+      "throughput_fps_py": 51637.6004328919
+    }
+  }
+}
