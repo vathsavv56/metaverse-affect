@@ -44,6 +44,13 @@ function argmax(arr) { let bi = 0; for (let i = 1; i < arr.length; i++) if (arr[
 function entropyNorm(p) { let h = 0; for (const v of p) { const c = Math.max(v, 1e-12); h -= c * Math.log(c); } return h / Math.log(p.length); }
 function valence(p) { let v = 0; for (let i = 0; i < EMOTIONS.length; i++) v += (VALENCE_W[EMOTIONS[i]] || 0) * p[i]; return v; }
 function uniform() { return EMOTIONS.map(() => 1 / EMOTIONS.length); }
+function confidenceOf(p) {
+  const sorted = p.slice().sort((a,b)=>b-a);
+  const top = sorted[0] || 0;
+  const margin = top - (sorted[1] || 0); // how clearly ahead the top emotion is
+  const cert = 1 - entropyNorm(p);
+  return clamp(0.55 * cert + 0.45 * margin * 2.2, 0, 1);
+}
 
 function mlpForward(model, xVec) {
   const mean = model.mean, scale = model.scale;
@@ -103,7 +110,12 @@ async function predictVoiceBackend() {
     const r = await fetch(base + '/api/predict_voice', { method: 'POST', body: fd });
     const j = await r.json();
     if (j && j.ok && Array.isArray(j.probs)) {
-      S._lastVoiceBackend = j; S._voiceBackendOk = true; S.voiceProbs = j.probs; S.voiceQuality = 0.85;
+      S._lastVoiceBackend = j; S._voiceBackendOk = true; S.voiceProbs = j.probs;
+      const conf = confidenceOf(j.probs);
+      const speech = clamp((S.vadSmooth || 0) / 0.35, 0, 1);
+      const loud = clamp((rms - 0.015) / 0.05, 0, 1);
+      // quality reflects both signal presence and model certainty
+      S.voiceQuality = clamp(0.20 + 0.55 * conf + 0.15 * speech + 0.10 * loud, 0, 0.98);
       return j;
     }
     return null;
@@ -195,30 +207,72 @@ class Hysteresis {
   step(p, t) {
     if (!this.pHat || this.lastT === null) { this.pHat = p.slice(); this.label = argmax(p); this.lastT = t; return { label: this.label, pHat: this.pHat.slice() }; }
     const dt = Math.max(t - this.lastT, 1e-6);
-    const lam = Math.exp(-dt / 0.45);
+    // Adaptive smoothing: when model is confident, react faster; when uncertain, stay stable.
+    const conf = confidenceOf(p);
+    const tau = conf > 0.55 ? 0.28 : (conf > 0.35 ? 0.45 : 0.70);
+    const lam = Math.exp(-dt / tau);
     this.pHat = this.pHat.map((v, i) => lam * v + (1 - lam) * p[i]);
     this.lastT = t;
     const top = argmax(this.pHat);
     if (top !== this.label) {
       const sorted = this.pHat.slice().sort((a, b) => b - a);
       const lead = sorted[0] - sorted[1];
-      if (lead >= 0.12) {
+      const needLead = conf > 0.55 ? 0.10 : 0.14;
+      const needHold = conf > 0.55 ? 0.22 : 0.38;
+      if (lead >= needLead) {
         if (this.candidate !== top) { this.candidate = top; this.candSince = t; }
-        if (this.candSince !== null && (t - this.candSince) >= 0.30) { this.label = top; this.candidate = null; this.candSince = null; }
+        if (this.candSince !== null && (t - this.candSince) >= needHold) { this.label = top; this.candidate = null; this.candSince = null; }
       } else { this.candidate = null; this.candSince = null; }
     } else { this.candidate = null; this.candSince = null; }
     return { label: this.label, pHat: this.pHat.slice() };
   }
 }
 function fuse(channels) {
-  const active = channels.filter((c) => c && c.probs && c.quality > 0.001);
+  const active = channels.filter((c) => c && c.probs && c.quality > 0.02);
   if (!active.length) return { probs: uniform(), active: [] };
   const K = EMOTIONS.length;
-  const ws = active.map((c) => { const H = entropyNorm(c.probs); return clamp(c.quality, 0, 1) * Math.pow(1 - H, 1) + 1e-4; });
-  const wsum = ws.reduce((a, b) => a + b, 0) || 1;
-  const probs = new Array(K).fill(0);
-  for (let m = 0; m < active.length; m++) { const w = ws[m] / wsum; for (let k = 0; k < K; k++) probs[k] += w * active[m].probs[k]; }
-  return { probs };
+  // score each signal: quality * model confidence (how sure + how separated)
+  const scored = active.map((c) => {
+    const conf = confidenceOf(c.probs);
+    const q = clamp(c.quality, 0, 1);
+    const prior = c.name === 'face' ? 1.0 : (c.name === 'voice' ? 1.0 : 0.9);
+    const score = (Math.pow(q, 1.1) * (0.25 + 0.75 * conf)) * prior;
+    return { ...c, conf, score, top: argmax(c.probs) };
+  });
+  // If only one signal is meaningful, trust it directly (but keep probs).
+  if (scored.length === 1) return { probs: scored[0].probs.slice(), active: scored };
+
+  // Agreement boost: when face+voice pick same top emotion, boost both (more certain).
+  const topCounts = {};
+  for (const s of scored) topCounts[s.top] = (topCounts[s.top] || 0) + 1;
+  for (const s of scored) { if (topCounts[s.top] > 1) s.score *= 1.15; }
+
+  // Disagreement handling: if signals disagree, down-weight the weaker/less-confident one a bit.
+  const best = scored.slice().sort((a,b)=>b.score-a.score)[0];
+  for (const s of scored) {
+    if (s.top !== best.top) {
+      const gap = clamp(best.score - s.score, 0, 1);
+      s.score *= (1 - 0.35 * gap);
+    }
+  }
+
+  const wsum = scored.reduce((a,b)=>a+b.score, 0) || 1;
+  // Blend in log-prob space (geometric mean) for sharper agreement, then normalize.
+  const logp = new Array(K).fill(0);
+  for (const s of scored) {
+    const w = s.score / wsum;
+    for (let k=0;k<K;k++) logp[k] += w * Math.log(Math.max(s.probs[k], 1e-6));
+  }
+  let maxl = -Infinity; for (const v of logp) if (v > maxl) maxl = v;
+  const probs = logp.map(v => Math.exp(v - maxl));
+  const ps = probs.reduce((a,b)=>a+b,0) || 1;
+  for (let k=0;k<K;k++) probs[k] /= ps;
+
+  // Final calibration: keep some softness to avoid overconfident wrong jumps.
+  const finalConf = confidenceOf(probs);
+  const temp = finalConf > 0.55 ? 0.90 : 1.0;
+  const out = softmax(probs.map(p=>Math.log(Math.max(p,1e-9))), temp);
+  return { probs: out, active: scored };
 }
 /* DOM */
 const $ = (id) => document.getElementById(id);
@@ -500,22 +554,34 @@ function renderLiveFrame() {
   // v2: ONE face model = EmotiEffLib/HSEmotion enet_b0_8 ONNX (backend). Fallback to old blendshape MLP only if backend unavailable.
   let fq = clamp(found, 0, 1) * (0.25 + 0.75 * clamp(luma / 0.55, 0, 1));
   if (speaking) fq *= 0.85; // mouth motion less reliable while speaking
+  if (found < 0.2) fq = 0; // no face -> do not guess
   S.faceQuality = fq;
 
-  if (S._faceBackendOk && S._lastFaceBackend && Array.isArray(S._lastFaceBackend.probs)) {
+  if (found < 0.2) {
+    S.faceProbs = uniform();
+    S.faceModelName = 'no face';
+  } else if (S._faceBackendOk && S._lastFaceBackend && Array.isArray(S._lastFaceBackend.probs)) {
     S.faceProbs = S._lastFaceBackend.probs;
-    S.faceModelName = 'v2: HSEmotion enet_b0_8 (ONNX)';
+    S.faceModelName = 'HSEmotion enet_b2_8 (ONNX)';
   } else {
     const faceModel = speaking ? FACE_MODEL_SAFE : FACE_MODEL;
     const faceInput = speaking ? FACE_MODEL_SAFE.input_names.map((n) => poseVec[BLENDSHAPE_NAMES.indexOf(n)] || 0) : poseVec;
     S.faceProbs = mlpProbs(faceModel, faceInput, true);
-    S.faceModelName = 'v1: blendshape MLP (fallback)';
+    S.faceModelName = 'blendshape MLP (fallback)';
   }
+  // Fold model confidence into face quality so uncertain face frames don't dominate.
+  const faceConf = confidenceOf(S.faceProbs);
+  S.faceQuality = clamp(S.faceQuality * (0.45 + 0.55 * faceConf), 0, 1);
   // trigger async backend update (rate-limited inside)
   predictFaceBackend().then((j) => { if (j && j.ok) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
 
-  // voice tone decay when not speaking
-  if (!speaking) S.voiceQuality = Math.max(0, S.voiceQuality * 0.95);
+  // voice tone decay when not speaking (faster after pause to avoid stale voice steering)
+  if (!speaking) {
+    const sinceSpeech = now - (S.lastSpeechTs || -999);
+    const decay = sinceSpeech > 1.2 ? 0.88 : 0.95;
+    S.voiceQuality = Math.max(0, S.voiceQuality * decay);
+    if (S.voiceQuality < 0.06) { S.voiceQuality = 0; S.voiceProbs = uniform(); S._lastVoiceBackend = null; }
+  }
 
   // text expiry
   const textAge = now - S.textAt;
