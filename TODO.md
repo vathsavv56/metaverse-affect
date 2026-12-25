@@ -1,15 +1,18 @@
-# TODO
+﻿# TODO
 
-- [x] Extract spec PDF, verify Hex + SraVaani GGUF, create repo + Codespace
-- [x] Scaffold package + speech router (subagent, 200 tests)
-- [x] Prepare data in Codespace (GoEmotions, RAF-DB, MELD train/dev/test, MUStARD, RAVDESS Actor_01)
-- [x] Face blendshape extraction + 3-seed tiny MLP training + occlusion + RAVDESS speech gating
-- [x] Text GoEmotions model + calibration
-- [x] MELD fusion ablations under audio noise
-- [x] MUStARD conflict flag experiment
-- [x] Tracking simulation T1–T4 + figures
-- [ ] Browser demo (live camera + replay + Baseline/Proposed + dashboard + Hex router integration) + Playwright test
-- [ ] README, LICENSE, unit tests for affectar, requirements cleanup
-- [ ] Colab notebook (execute to verify)
-- [x] Paper LaTeX + PDF (`paper/main.tex` -> `paper/AffectAR_IEEE.pdf`, compiled in Codespace with Tectonic; 23-paper limitations table, results, honest limitations, multilingual/privacy)
-- [ ] Final git push verification; stop Codespace; report OpenCode + Codespace usage
+## Done
+- [x] Repo scaffold + speech router + experiments + results (v1 baseline).
+- [x] v1 report/paper baseline.
+- [x] v2: HSEmotion enet_b0_8 ONNX face model (1 face + 1 voice + 1 text) + paper.
+- [x] v3: camera+voice only, enet_b2_8 face + wav2vec2 SER voice, single Start button.
+- [x] v3.1: wav2vec2 fp16 + 5s/3s voice window + paper.
+- [x] v4.1: premade Kate (ReadyPlayerMe) avatar + Camera/Avatar toggle + emotion reaction; silence gate + mic noise cleanup; paper.
+- [x] v4.2 (final): confidence-weighted face+voice fusion merge (log-prob agreement, disagreement handling, adaptive smoothing) + paper.
+- [x] Papers compiled (v2/v3.1/v4.1/v4.2 PDFs) and pushed.
+- [x] Codespace stopped after compiles.
+
+## Optional / future (not required now)
+- [ ] Small in-the-wild browser user study (real webcam/mic) with consent.
+- [ ] Accent-robust voice calibration / evaluation.
+- [ ] Measured SraVaani/Cohere WER+latency on real multilingual clips.
+- [ ] Package ONNX model download script (models are gitignored).

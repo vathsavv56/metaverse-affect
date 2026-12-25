@@ -14,3 +14,6 @@
 - Face: HSEmotion `enet_b2_8` ONNX (1 model)
 - Voice: wav2vec2 SER fp16 ONNX (1 model)
 - Avatar: premade Kate (ReadyPlayerMe) with Camera/Avatar toggle (UI only)
+
+## Small follow-up
+- Voice update interval set to ~2s (keeps 5s audio context) for faster response while speaking.

@@ -1,49 +1,52 @@
-# STATUS — AffectAR (Metaverse Affect)
+﻿# STATUS — AffectAR (Metaverse Affect)
 
-**Last updated:** 2026-12-25 (paper compiled in Codespace)
+**Last updated:** 2026-12-25 (v4.2 final pushed)
 
-## Goal
-Lightweight, local-first, real-time multimodal affect for WebAR/Metaverse:
-- Browser demo: MediaPipe Face Landmarker blendshapes + tiny MLPs + quality-aware One Euro + speech gating + quality/entropy fusion + hysteresis; Baseline/Proposed toggle; replay + live camera.
-- Hex speech router: foreign → `cohere_transcribe`; Indic → SraVaani 1.0 GGUF imported as Hex custom model (`custom-4d5a80ac254fcd52`). Done by subagent; 200 tests pass.
-- Experiments in `results/` + paper with all 23 papers' limitations, what is solved/partial/not solved, multilingual + privacy.
-- Colab notebook + README + public GitHub push.
+## Current state (v4.2 final)
+- Repo: `https://github.com/vathsavv56/metaverse-affect` (`main`, public). Latest: `ca2e5d1` (code) / `caeff23` (v4.2 paper PDF).
+- Demo: **live camera + voice only** (no replay), one **Start/Stop** button. Camera/Avatar toggle shows either live camera or a premade 3D avatar (ReadyPlayerMe "Kate") whose expression reacts to detected emotion.
+- Prediction uses **1 face model + 1 voice model** (local ONNX, via FastAPI backend):
+  - Face: HSEmotion/EmotiEffLib `enet_b2_8.onnx` (AffectNet 8-class -> app 7 classes; contempt dropped). Reported 66.29% 7-class / 63.03% 8-class (model authors).
+  - Voice: wav2vec2 speech-emotion ONNX `wav2vec2_emotion_fp16.onnx` (7 classes). ~79.9% validation accuracy (model card). Runs only when speech detected.
+- Fusion (v4.2): confidence-weighted (quality × entropy+margin confidence), log-prob agreement blend, disagreement down-weighting, silence/no-face gating, adaptive EMA+hysteresis.
+- Voice stability/cleanup: VAD/RMS speech gate (no prediction on silence), browser noiseSuppression/echoCancellation/autoGainControl + WebAudio high-pass + compressor. Voice window ~5s, update ~2s.
+- Speech router (`speech_router/`, FastAPI): transcription only. Foreign -> Cohere Transcribe, Indic -> SraVaani 1.0 GGUF via Hex (`custom-4d5a80ac254fcd52`). Indic never routed to Cohere. Not used in v3+ emotion prediction path.
+- Models are local/gitignored (`models/*.onnx`); fresh clone needs model files.
 
-## OpenCode / resources (user asked to watch limits)
-- Free tier has NO remaining-quota meter; daily request cap is unpublished and capacity-dependent. Today: ~9 prompts / ~190 steps / 18.1M tokens / $0 before this turn; no limit/429 errors today (limit was hit 2026-12-24 ~14:25 IST).
-- Keep one subagent max; speech-router subagent finished. No parallel subagents running.
-- Codespace: `shiny-halibut-975qg6666j5q3p7xx` (4 cores, 15 GB RAM, 32 GB disk; standardLinux32gb = 4 core-hours/hour). Used since ~06:44 UTC (12:14 IST); stop once remote work is done. ~10 GB disk free; data in `~/job/data` (not in repo).
+## Version history
+- v1 (`31a2351`): baseline (blendshape MLP face + 12-feature prosody MLP voice + TF-IDF text, Q+E fusion). See `reports/v1_report.md`.
+- v2 (`1ae4227`): face swapped to HSEmotion `enet_b0_8_best_vgaf` ONNX (one model). Paper v2. See `reports/v2_report.md`.
+- v3 (`2d96714`): camera+voice only; face `enet_b2_8`; voice wav2vec2 SER ONNX; single Start.
+- v3.1 (`912b2aa`): voice upgraded to fp16 wav2vec2 + 5s window. Paper v3.1.
+- v4.1 (`5ef8e4b`/`5a4d3d6`): premade Kate avatar + Camera/Avatar toggle; voice silence gate + mic noise cleanup. Paper v4.1.
+- v4.2 final (`f12610b`/`caeff23`/`ca2e5d1`): confidence-weighted face+voice fusion merge + adaptive smoothing. Paper v4.2.
 
-## Verified facts
-- Hex 3.9.1 local API verified English Cohere; SraVaani GGUF imported + Hindi/Telugu transcribed in Codespace via Hex CLI.
-- Local Cohere with `language=hi` reset connection earlier → never route Indic to Cohere; router handles this.
-
-## Done (code + results)
-- `affectar/`: constants, models (TinyMLP + temperature calibration), filters (One Euro + quality-aware; **alpha formula fixed** to `r/(1+r)`), fusion (equal/entropy/quality/quality+entropy, hysteresis, valence/conflict), metrics, text (TF-IDF + LR), audio (12 handcrafted prosody features).
-- `speech_router/`: complete FastAPI service + setup scripts + 200 tests (subagent). Local setup scripts exist.
-- `experiments/`: prepare_data, inspect, face_extract, train_face, run_text_goemotions, run_meld_fusion, run_mustard_conflict, run_tracking_sim, probe scripts.
-- Results (downloaded to `results/`):
-  - Text GoEmotions: test acc 61.4%, macro-F1 0.515 [0.490,0.540], ECE 0.044→0.020 (browser 4k).
-  - RAF-DB blendshapes (3 seeds, 490 test, 7 classes): full_base clean F1 0.450, glasses 0.290, bar 0.091, dim 0.377; found-only clean 0.486; region-dropout did NOT help (full_drop clean 0.416, glasses 0.253, dim 0.319) → negative result for G3 augmentation. Reliability q separates low-quality: low-q accuracy 0.10–0.22 vs high-q 0.29–0.45.
-  - RAVDESS Actor_01 (52 unique full-AV clips, 1947 frames, unseen actor): full_base frame F1 0.186 / clip 0.171; full_drop 0.178/0.206; safe 0.148/0.093; VAD gate 0.184/0.203 (drop) or 0.197/0.202 (base) → tiny/no gain, target +3 not met. Honest negative/partial for G2.
-  - MELD test (2610 clips): text-only F1 0.237; prosody-only clean 0.145 → 0.093 at 0 dB; equal fusion 0.241 clean / 0.215 at 0 dB; Q+E 0.243 clean / 0.234 at 0 dB (+1.9 F1 pts over equal at 0 dB; target +3 not fully met). Prosody MLP val F1 0.160 (weak; max_iter warning). Clean text/prosody numbers low due 7-class MELD + GoEmotions→dialogue domain shift.
-  - MUStARD (200 clips, 92 sarcastic): conflict dv AUC 0.527, flag@0.25 acc 0.535 vs majority 0.540 → conflict flag does NOT detect sarcasm. Negative result for G5 claim; flag only flags valence mismatch.
-  - Tracking sim (local, `results/tracking_sim.json`, figures in `paper/figures/`): T1 jitter 1.80/4.06 px (bright/dim), lag 0; T2 MindAR-style 0.54/1.25 px, lag 133 ms; T3 fixed tuned (f0=3, beta=60) 0.93/2.28 px, lag 0/6.7 ms; T4 quality-aware (f0=3, beta=60, kappa=0.15, k=2.2) 0.87/1.20 px, lag 6.7/33.3 ms. T4 cuts dim jitter 47% vs T3 at +27 ms lag; similar dim jitter to T2 with ~100 ms less lag. Python throughput ~50k fps for T4.
-- Exported browser weights in `web/assets/`: face_full_base.js, face_full.js, face_safe.js, text_goemotions.js, prosody.js, blendshape_names.json.
-- Demo fixtures: `artifacts/meld_demo.npz`, `mustard_demo.npz`, `tracking_demo.npz`, `prosody_meld.json`, `text_goemotions_browser4k.joblib`.
+## Real measured results (v1 experiments, honest)
+- GoEmotions text (7-class, 4k TF-IDF+LR): acc 0.614, macro-F1 0.515 [0.490,0.540], ECE 0.044->0.020.
+- RAF-DB blendshapes (3 seeds): clean macro-F1 0.450 (found-only 0.486); glasses 0.290; bar 0.091; dim 0.377. Region-dropout did NOT help (negative).
+- RAVDESS speech-gate probe (Actor_01): small/no clip-F1 gain; target not met (negative/partial).
+- MELD fusion (text+prosody, noisy audio): clean text F1 0.237, audio 0.145; at 0 dB equal 0.215 vs Q+E 0.234 (+1.9 pts).
+- MUStARD conflict flag: dv AUC 0.527, flag@0.25 acc 0.535 vs majority 0.540 (negative; mismatch signal, not sarcasm detector).
+- Tracking sim: Q-OneEuro dim jitter 1.20 px vs fixed 2.28 px (-47%) at +27 ms lag.
 
 ## Paper
-- `paper/main.tex` written (IEEEtran conference style, 23-paper limitation/gap table, real measured results, negative/partial results marked, multilingual Hex/SraVaani/Cohere routing + privacy/ethics sections, tracking figures included).
-- Compiled in Codespace `shiny-halibut-975qg6666j5q3p7xx` with Tectonic to `paper/AffectAR_IEEE.pdf` (copied back to local).
+- Source: `paper/main.tex` (IEEEtran). Compiled PDFs: `paper/AffectAR_IEEE.pdf` (latest=v4.2), plus versioned `AffectAR_IEEE_v2/v3_1/v4_1/v4_2.pdf`.
+- Compiled in Codespace with Tectonic.
 
-## Next (in order)
-1. Browser app (`web/index.html`, `styles.css`, `app.js`, `audio_features.js`) + vendor MediaPipe + model; test via Playwright replay mode; screenshots.
-2. README, tests for `affectar`, license, update requirements (joblib maybe).
-3. Colab notebook (runs from committed artifacts/demo npz; test execute).
-4. Push all to GitHub; verify repo/preview; stop Codespace; report resource usage.
+## How to run
+```bash
+python start_demo.py
+# web:    http://127.0.0.1:8000
+# router: http://127.0.0.1:8790
+```
+Requires local ONNX models in `models/` (`enet_b2_8.onnx`, `wav2vec2_emotion_fp16.onnx`) and Python deps (onnxruntime, fastapi, uvicorn, etc.).
 
-## Notes / gotchas
-- Remote shell helper mangles nested quotes/pipes; upload scripts instead.
-- Codespace data paths: `~/job/data`, venv `~/job/venv`, src `~/job/src`.
-- Local Python 3.12 has numpy/matplotlib; Node 24/npm 11; no LaTeX locally (use Tectonic or Codespace).
-- Always `PYTHONPATH=.` for experiments in remote.
+## OpenCode / resources
+- No quota meter; limits show only as errors. Keep work lightweight.
+- Codespace `shiny-halibut-975qg6666j5q3p7xx` (4-core/16GB/32GB) used for paper compile; stop when idle.
+
+## Known limits (honest)
+- Real webcam/mic emotion can be wrong (lighting, occlusion, pose, noise, accent, domain shift).
+- v2/v3/v4 face+voice accuracy partly based on model-card/author benchmarks, not a new in-the-wild user study.
+- MUStARD sarcasm/conflict not solved; text dropped in v3+.
+- No cloud emotion inference; local-only. ONNX models not committed.
