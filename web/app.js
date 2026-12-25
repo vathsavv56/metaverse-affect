@@ -88,7 +88,15 @@ async function predictVoiceBackend() {
     // quick rms check
     let sum = 0; for (let i=0;i<merged.length;i++) sum += merged[i]*merged[i];
     const rms = Math.sqrt(sum / Math.max(merged.length,1));
-    if (rms < 0.01) { S._voiceBackendOk = false; S.voiceQuality = Math.max(0, S.voiceQuality*0.8); S.voiceProbs = uniform(); return null; }
+    // only predict when there is actual voice activity (prevents random flips on silence)
+    const speakingNow = (S.vadSmooth || 0) > 0.12;
+    const recentlySpoke = (performance.now()/1000 - (S.lastSpeechTs || -999)) < 1.5;
+    if (rms < 0.015 || (!speakingNow && !recentlySpoke)) {
+      S._voiceBackendOk = false;
+      S.voiceQuality = Math.max(0, S.voiceQuality * 0.75);
+      if (S.voiceQuality < 0.15) S.voiceProbs = uniform();
+      return null;
+    }
     const wav = encodeWav([merged], sr);
     const fd = new FormData();
     fd.append('file', wav, 'voice.wav');
