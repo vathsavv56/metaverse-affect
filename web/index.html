@@ -3,109 +3,312 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AffectAR · Live affect demo</title>
+  <title>AffectAR — Live Multimodal Affect</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23121316'/%3E%3Cpath d='M8.5 11.5v-1.2a1.8 1.8 0 0 1 1.8-1.8h1.2M16.5 8.5h1.2a1.8 1.8 0 0 1 1.8 1.8v1.2M19.5 16.5v1.2a1.8 1.8 0 0 1-1.8 1.8h-1.2M11.5 19.5h-1.2a1.8 1.8 0 0 1-1.8-1.8v-1.2' stroke='%23f2efe9' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='11.5' cy='13' r='1.3' fill='%2345c496'/%3E%3Ccircle cx='16.5' cy='13' r='1.3' fill='%236da6f2'/%3E%3Cpath d='M11.2 16.2c.8.9 1.7 1.3 2.8 1.3s2-.4 2.8-1.3' stroke='%23f2efe9' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="logo" aria-hidden="true">A</div>
-      <div>
-        <h1>AffectAR</h1>
-        <p>Live, local emotion signals from your camera and voice</p>
+      <svg class="brand-mark" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="24" height="24" rx="7" stroke="currentColor" stroke-opacity="0.24" stroke-width="1.5"/>
+        <path d="M8.5 11.5v-1.2a1.8 1.8 0 0 1 1.8-1.8h1.2M16.5 8.5h1.2a1.8 1.8 0 0 1 1.8 1.8v1.2M19.5 16.5v1.2a1.8 1.8 0 0 1-1.8 1.8h-1.2M11.5 19.5h-1.2a1.8 1.8 0 0 1-1.8-1.8v-1.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        <circle cx="11.5" cy="13" r="1.1" fill="#45C496"/>
+        <circle cx="16.5" cy="13" r="1.1" fill="#6DA6F2"/>
+        <path d="M11.2 16.2c.8.9 1.7 1.3 2.8 1.3s2-.4 2.8-1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-copy">
+        <span class="brand-name">AffectAR</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-sub">Live affect studio</span>
       </div>
     </div>
-    <div class="top-badges">
-      <span class="badge badge-ok">Local-first · no frames uploaded</span>
-      <span class="badge" id="badge-state">Camera off</span>
+
+    <div class="topbar-actions">
+      <div class="live-pill" id="badge-state" aria-live="polite">
+        <span class="live-dot" id="live-dot" aria-hidden="true"></span>
+        <span id="badge-state-text">Local · standby</span>
+      </div>
+      <button id="btn-guide" class="ghost-btn" type="button">How it works</button>
     </div>
   </header>
 
-  <main class="layout">
-    <section class="card stage-card">
-      <div class="stage-wrap">
+  <main class="workspace">
+    <section class="stage-column" aria-label="Camera and audio stage">
+      <div id="stage-wrap" class="stage-frame">
         <video id="video" playsinline muted autoplay></video>
-        <canvas id="stage-canvas" width="960" height="540" aria-label="Live camera view"></canvas>
-        <div class="stage-top">
-          <span id="stage-badge" class="chip chip-dark">Camera off</span>
-          <span id="stage-note" class="chip chip-glass">Press Start camera</span>
+        <canvas id="stage-canvas" aria-label="Live camera view"></canvas>
+
+        <div class="stage-hud-top">
+          <div class="hud-chip hud-status" id="stage-badge">Standby</div>
+          <div class="overlay-switch" role="group" aria-label="Tracking overlay">
+            <button type="button" class="ov-btn active" data-overlay="reticle">Reticle</button>
+            <button type="button" class="ov-btn" data-overlay="mesh">Mesh</button>
+            <button type="button" class="ov-btn" data-overlay="clean">Clean</button>
+          </div>
+        </div>
+
+        <div id="stage-standby" class="stage-standby">
+          <div class="standby-card">
+            <div class="standby-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+                <circle cx="12" cy="13" r="3.2"/>
+              </svg>
+            </div>
+            <h2>Camera is off</h2>
+            <p>Video and blendshape inference stay inside this browser tab. Mic tone and typed words also work on their own.</p>
+            <button id="btn-stage-camera" class="ctrl-btn ctrl-primary" type="button">Start camera</button>
+          </div>
+        </div>
+
+        <div id="stage-alert" class="stage-alert hidden" role="status"></div>
+
+        <div id="stage-hud-bottom" class="stage-hud-bottom hidden">
+          <div class="hud-chip hud-affect" id="hud-affect">
+            <span class="hud-swatch" id="hud-swatch" aria-hidden="true"></span>
+            <span id="hud-affect-text">Neutral · 0%</span>
+          </div>
+          <div class="hud-bottom-right">
+            <span id="hud-gate" class="hud-chip hud-gate hidden">Speech gate · mouth cues damped</span>
+            <span id="hud-light" class="hud-chip">Light OK</span>
+          </div>
         </div>
       </div>
-      <div class="controls">
-        <button id="btn-camera" class="btn btn-primary" type="button">Start camera</button>
-        <button id="btn-mic" class="btn" type="button">Start mic</button>
-        <button id="btn-record" class="btn" type="button" disabled>Record 4s &amp; transcribe</button>
-        <label class="auto-label"><input id="auto-transcribe" type="checkbox"> Auto-transcribe every 4s</label>
-        <span id="mic-status" class="muted">Mic off (voice tone not used)</span>
+
+      <div class="transport-bar" aria-label="Capture controls">
+        <div class="transport-left">
+          <button id="btn-camera" class="ctrl-btn ctrl-primary" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 7l-7 5 7 5V7z"/>
+              <rect x="1" y="5" width="15" height="14" rx="2"/>
+            </svg>
+            <span id="btn-camera-label">Start camera</span>
+          </button>
+
+          <button id="btn-mic" class="ctrl-btn" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="22"/>
+            </svg>
+            <span id="btn-mic-label">Start mic</span>
+          </button>
+        </div>
+
+        <div class="waveform-dock" aria-label="Microphone activity">
+          <canvas id="wave-canvas" width="240" height="32" aria-hidden="true"></canvas>
+          <span id="mic-status" class="wave-status">Mic off</span>
+        </div>
+
+        <div class="transport-right">
+          <button id="btn-record" class="ctrl-btn ctrl-rec" type="button" title="Record 4 seconds and transcribe via local router">
+            <span class="rec-dot" aria-hidden="true"></span>
+            <span id="btn-record-label">Record 4s</span>
+          </button>
+
+          <label class="auto-pill" title="Continuously transcribe every 4 seconds via local router">
+            <input id="auto-transcribe" type="checkbox">
+            <span class="auto-pill-track" aria-hidden="true"></span>
+            <span>Auto</span>
+          </label>
+
+          <button id="btn-reset" class="icon-btn" type="button" title="Reset readings" aria-label="Reset readings">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
+        </div>
       </div>
-      <p class="fineprint"><b>Real-time:</b> face (camera) + voice tone (mic) are analyzed continuously in your browser. <b>Not automatic:</b> spoken words are transcribed only when you click <b>Record 4s &amp; transcribe</b> or turn on <b>Auto-transcribe</b> (uses your local router: SraVaani for Indic, Cohere for foreign). 7 base emotions: anger, disgust, fear, joy, neutral, sadness, surprise (shown as descriptive moods). Not a mind reader.</p>
     </section>
 
-    <aside class="side">
-      <section class="card result-card">
-        <div class="eyebrow">Live reading</div>
-        <div class="emotion-row">
-          <span id="emotion-emoji" class="emotion-emoji" aria-hidden="true">😐</span>
-          <div class="emotion-text">
-            <div id="emotion-label" class="emotion-label">neutral</div>
-            <div id="emotion-sub" class="muted">confidence 0% · valence 0.00</div>
-          </div>
-          <span id="low-conf" class="pill pill-warn hidden">low confidence</span>
+    <aside class="inspector" aria-label="Signal telemetry and inputs">
+      <section class="panel readout-panel" aria-label="Live reading">
+        <div class="panel-head">
+          <h2 class="panel-title">Live reading</h2>
+          <span id="low-conf" class="meta-chip">Awaiting input</span>
         </div>
-        <div class="confidence-track" aria-hidden="true"><i id="confidence-fill"></i></div>
-        <div id="conflict" class="conflict hidden" role="status">Mixed signals: words and face/voice disagree.</div>
+
+        <div class="hero-readout">
+          <div id="affect-glyph" class="affect-glyph" aria-hidden="true"></div>
+          <div class="hero-copy">
+            <div class="emotion-title-row">
+              <div id="emotion-label" class="emotion-label">Neutral</div>
+              <span id="emotion-blend" class="blend-tag hidden"></span>
+            </div>
+            <div id="emotion-sub" class="emotion-sub">0% confidence · awaiting camera, mic, or words</div>
+          </div>
+        </div>
+
+        <div class="valence-block">
+          <div class="valence-head">
+            <span>Valence</span>
+            <span id="valence-val" class="mono">0.00</span>
+          </div>
+          <div class="valence-track" aria-hidden="true">
+            <span class="valence-zero"></span>
+            <i id="valence-marker"></i>
+          </div>
+          <div class="valence-scale" aria-hidden="true">
+            <span>Negative</span>
+            <span>Neutral</span>
+            <span>Positive</span>
+          </div>
+        </div>
+
+        <div id="conflict" class="mismatch-banner hidden" role="status">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/>
+            <path d="M12 9v4"/>
+            <path d="M12 17h.01"/>
+          </svg>
+          <span>Mixed signals — words diverge from face or voice tone</span>
+        </div>
+
         <div id="prob-bars" class="prob-bars" aria-label="Emotion probabilities"></div>
       </section>
 
-      <section class="card">
-        <div class="eyebrow">What the system is using</div>
-        <div class="channel">
-          <div class="channel-head"><span>Face</span><b id="ch-face-label">waiting</b><span class="muted" id="ch-face-q">camera off</span></div>
-          <div class="channel-bar"><i id="ch-face-fill"></i></div>
-          <div class="channel-note">From webcam blendshapes (MediaPipe). Local only.</div>
+      <section class="panel channels-panel" aria-label="Input signals">
+        <div class="panel-head">
+          <h2 class="panel-title">Input signals</h2>
+          <span id="fusion-summary" class="panel-meta">Idle</span>
         </div>
-        <div class="channel">
-          <div class="channel-head"><span>Voice tone</span><b id="ch-voice-label">off</b><span class="muted" id="ch-voice-q">mic off</span></div>
-          <div class="channel-bar voice"><i id="ch-voice-fill"></i></div>
-          <div class="channel-note">From mic prosody (loudness/pitch-ish features). <b>Not</b> speech-to-text.</div>
-        </div>
-        <div class="channel">
-          <div class="channel-head"><span>Words</span><b id="ch-text-label">none</b><span class="muted" id="ch-text-q">no text</span></div>
-          <div class="channel-bar text"><i id="ch-text-fill"></i></div>
-          <div class="channel-note">From text you type, or from router transcription when you click Record &amp; transcribe.</div>
+
+        <div class="channel-list">
+          <div class="channel" id="ch-face-row">
+            <div class="channel-head">
+              <span class="ch-name">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+                  <circle cx="9.5" cy="10.5" r="0.8" fill="currentColor"/>
+                  <circle cx="14.5" cy="10.5" r="0.8" fill="currentColor"/>
+                  <path d="M9.5 15c.8.8 1.6 1.1 2.5 1.1s1.7-.3 2.5-1.1"/>
+                </svg>
+                Face
+              </span>
+              <b id="ch-face-label">Off</b>
+              <span class="mono ch-metric" id="ch-face-q">—</span>
+            </div>
+            <div class="channel-bar"><i id="ch-face-fill"></i></div>
+          </div>
+
+          <div class="channel" id="ch-voice-row">
+            <div class="channel-head">
+              <span class="ch-name">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12h2M6 8v8M10 5v14M14 9v6M18 7v10M22 12h-2"/>
+                </svg>
+                Voice tone
+              </span>
+              <b id="ch-voice-label">Off</b>
+              <span class="mono ch-metric" id="ch-voice-q">—</span>
+            </div>
+            <div class="channel-bar voice"><i id="ch-voice-fill"></i></div>
+          </div>
+
+          <div class="channel" id="ch-text-row">
+            <div class="channel-head">
+              <span class="ch-name">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                </svg>
+                Words
+              </span>
+              <b id="ch-text-label">None</b>
+              <span class="mono ch-metric" id="ch-text-q">—</span>
+            </div>
+            <div class="channel-bar text"><i id="ch-text-fill"></i></div>
+          </div>
         </div>
       </section>
 
-      <section class="card">
-        <div class="eyebrow">Add words (optional)</div>
-        <div class="text-entry">
-          <input id="text-input" type="text" placeholder="Type what you said / feel (optional)..." aria-label="Text to analyse">
-          <button id="btn-text" class="btn btn-small" type="button">Analyze</button>
+      <section class="panel input-panel" aria-label="Words and speech router">
+        <div class="panel-head">
+          <h2 class="panel-title">Words</h2>
+          <span class="panel-meta">Prosody is live · text fuses for 10s</span>
         </div>
-        <div id="text-info" class="status-box">No words yet. Typing works without any server. Recording uses the local router.</div>
-        <details class="router-details">
-          <summary>Speech router (for transcription)</summary>
-          <div class="router-line">
-            <input id="router-url" type="url" value="http://127.0.0.1:8790" aria-label="Speech router URL" spellcheck="false">
-            <button id="btn-health" class="btn btn-small" type="button">Check</button>
+
+        <div class="text-entry">
+          <div class="input-wrap">
+            <input id="text-input" type="text" placeholder="Type a phrase to fuse with camera & voice..." aria-label="Text to analyze">
+            <button id="btn-clear-text" class="clear-x hidden" type="button" title="Clear words" aria-label="Clear words">×</button>
           </div>
-          <div class="router-grid">
-            <select id="router-mode" aria-label="Speech routing mode">
-              <option value="auto">Auto (Indic→SraVaani, other→Cohere)</option>
-              <option value="indic">Indic → SraVaani</option>
-              <option value="foreign">Foreign → Cohere</option>
-            </select>
-            <input id="router-lang" type="text" value="en" placeholder="language: en, hi, te..." aria-label="Language hint" spellcheck="false">
+          <button id="btn-text" class="ctrl-btn ctrl-compact" type="button">Analyze</button>
+        </div>
+        <div id="text-info" class="micro-status">Runs locally on typed lines, or via the router when recording audio.</div>
+
+        <details class="router-drawer" id="router-drawer">
+          <summary>
+            <span class="router-summary-left">
+              <span id="router-dot" class="status-dot" aria-hidden="true"></span>
+              <span>Speech router</span>
+            </span>
+            <span class="router-summary-right">
+              <span id="router-pill" class="router-badge">Not checked</span>
+              <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"/>
+              </svg>
+            </span>
+          </summary>
+
+          <div class="router-body">
+            <div class="router-row">
+              <input id="router-url" type="url" value="http://127.0.0.1:8790" aria-label="Speech router URL" spellcheck="false">
+              <button id="btn-health" class="ctrl-btn ctrl-compact" type="button">Check</button>
+            </div>
+            <div class="router-grid">
+              <select id="router-mode" aria-label="Speech routing mode">
+                <option value="auto">Auto (Indic → SraVaani · Other → Cohere)</option>
+                <option value="indic">Indic → SraVaani</option>
+                <option value="foreign">Foreign → Cohere</option>
+              </select>
+              <input id="router-lang" type="text" value="en" placeholder="en, hi, te…" aria-label="Language hint" spellcheck="false">
+              <input id="wav-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac" hidden>
+              <button id="btn-upload-audio" class="ctrl-btn ctrl-compact" type="button" title="Transcribe an audio file">Upload</button>
+            </div>
+            <div id="router-status" class="micro-status">Start locally with <code>python -m speech_router.server</code> for Record 4s or audio file transcription.</div>
           </div>
-          <div id="router-status" class="status-box">Router not checked. Needed only for Record &amp; transcribe. Start: <code>python -m speech_router.server</code></div>
         </details>
       </section>
     </aside>
   </main>
 
-  <footer>
-    <p><b>What is real-time?</b> Face + voice-tone are real-time in your browser. Speech-to-text is <b>not</b> automatic; it happens only when you press <b>Record 4s &amp; transcribe</b> (sent to your local router: SraVaani for Indic, Cohere for foreign) or when you type text.</p>
+  <footer class="foot">
+    <span>Reads visible &amp; audible signals only — research prototype, not a diagnosis or mind reader. Face &amp; prosody run locally in browser.</span>
   </footer>
+
+  <dialog id="guide-dialog" class="guide-dialog" aria-labelledby="guide-title">
+    <div class="guide-head">
+      <div>
+        <h2 id="guide-title">How AffectAR works</h2>
+        <p>Quality-aware multimodal affect estimation</p>
+      </div>
+      <button id="btn-guide-close" class="icon-btn" type="button" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div class="guide-grid">
+      <div class="guide-item">
+        <h3>Face blendshapes &amp; Q-OneEuro</h3>
+        <p>MediaPipe extracts 52 facial blendshapes locally in your browser. Head tracking coordinates pass through a lighting-aware One Euro filter to dampen low-light jitter without adding lag.</p>
+      </div>
+      <div class="guide-item">
+        <h3>Voice prosody &amp; speech gate</h3>
+        <p>Live mic audio computes 12 acoustic features (energy, spectral centroid, flux, entropy) every 0.5s while speaking — separate from speech-to-text. Mouth cues swap to a speech-safe upper-face model.</p>
+      </div>
+      <div class="guide-item">
+        <h3>Quality-entropy fusion &amp; hysteresis</h3>
+        <p>Active modalities are weighted by signal quality and inverse entropy, then smoothed over time with hysteresis to suppress erratic label flicker.</p>
+      </div>
+      <div class="guide-item">
+        <h3>Local speech router (optional)</h3>
+        <p>Pressing <b>Record 4s</b>, toggling <b>Auto</b>, or uploading audio sends a clip to your local router (<code>127.0.0.1:8790</code>), routing Indic hints to SraVaani and foreign languages to Cohere.</p>
+      </div>
+    </div>
+  </dialog>
 
   <script src="./assets/face_full_base.js"></script>
   <script src="./assets/face_full.js"></script>
