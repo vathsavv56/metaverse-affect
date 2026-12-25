@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AffectAR ┬╖ Live affect demo</title>
+  <title>AffectAR · Live demo</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -12,20 +12,30 @@
       <div class="logo" aria-hidden="true">A</div>
       <div>
         <h1>AffectAR</h1>
-        <p>Live, local emotion signals from your camera and voice</p>
+        <p>Live camera + voice tone + speech words → one emotion prediction</p>
       </div>
     </div>
-    <div class="top-badges">
-      <span class="badge badge-ok">Local-first ┬╖ no frames uploaded</span>
-      <span class="badge" id="badge-state">Camera off</span>
-    </div>
+    <span class="badge" id="badge-state">Camera off</span>
   </header>
 
-  <main class="layout">
-    <section class="card stage-card">
+  <main class="page">
+    <section class="card camera-card">
+      <div class="camera-top">
+        <div class="eyebrow">Live webcam</div>
+        <label class="toggle" title="Show avatar emotion based on prediction">
+          <input id="avatar-toggle" type="checkbox" checked>
+          <span class="toggle-ui"></span>
+          <span class="toggle-text">Avatar reaction</span>
+        </label>
+      </div>
       <div class="stage-wrap">
         <video id="video" playsinline muted autoplay></video>
         <canvas id="stage-canvas" width="960" height="540" aria-label="Live camera view"></canvas>
+        <div class="avatar-bubble" id="avatar-bubble">
+          <div class="avatar-emoji" id="avatar-emoji">😐🙂</div>
+          <div class="avatar-label" id="avatar-label">calm / neutral</div>
+          <div class="avatar-sub" id="avatar-sub">avatar shows predicted emotion</div>
+        </div>
         <div class="stage-top">
           <span id="stage-badge" class="chip chip-dark">Camera off</span>
           <span id="stage-note" class="chip chip-glass">Press Start camera</span>
@@ -35,77 +45,89 @@
         <button id="btn-camera" class="btn btn-primary" type="button">Start camera</button>
         <button id="btn-mic" class="btn" type="button">Start mic</button>
         <button id="btn-record" class="btn" type="button" disabled>Record 4s &amp; transcribe</button>
-        <label class="auto-label"><input id="auto-transcribe" type="checkbox"> Auto-transcribe every 4s</label>
-        <span id="mic-status" class="muted">Mic off (voice tone not used)</span>
+        <label class="auto-label"><input id="auto-transcribe" type="checkbox" checked> Auto-transcribe every 4s (real-time words)</label>
+        <span id="mic-status" class="muted">Mic off</span>
       </div>
-      <p class="fineprint"><b>Real-time:</b> face (camera) + voice tone (mic) are analyzed continuously in your browser. <b>Not automatic:</b> spoken words are transcribed only when you click <b>Record 4s &amp; transcribe</b> or turn on <b>Auto-transcribe</b> (uses your local router: SraVaani for Indic, Cohere for foreign). 7 base emotions: anger, disgust, fear, joy, neutral, sadness, surprise (shown as descriptive moods). Not a mind reader.</p>
+      <p class="fineprint">Avatar reaction is based on the <b>predicted emotion</b> (not a face-mirror). Face and voice tone are real-time. Speech-to-text uses your local router (SraVaani for Indic, Cohere for foreign) only when recording/auto-transcribe is on.</p>
     </section>
 
-    <aside class="side">
-      <section class="card result-card">
-        <div class="eyebrow">Final combined reading</div>
-        <div class="emotion-row">
-          <span id="emotion-emoji" class="emotion-emoji" aria-hidden="true">≡ƒÿÉ</span>
-          <div class="emotion-text">
-            <div id="emotion-label" class="emotion-label">neutral</div>
-            <div id="emotion-sub" class="muted">confidence 0% ┬╖ valence 0.00</div>
+    <section class="pred-grid">
+      <div class="card pred-card">
+        <div class="eyebrow">1. Face (camera)</div>
+        <div class="pred-main">
+          <span class="pred-emoji" id="face-emoji">😐</span>
+          <div>
+            <div class="pred-label" id="ch-face-label">waiting</div>
+            <div class="pred-sub" id="ch-face-q">camera off</div>
           </div>
-          <span id="low-conf" class="pill pill-warn hidden">low confidence</span>
         </div>
-        <div class="confidence-track" aria-hidden="true"><i id="confidence-fill"></i></div>
-        <div id="conflict" class="conflict hidden" role="status">Mixed signals: words and face/voice disagree.</div>
-        <div id="prob-bars" class="prob-bars" aria-label="Emotion probabilities"></div>
-      </section>
+        <div class="channel-bar"><i id="ch-face-fill"></i></div>
+        <div class="channel-note">Real-time face expression from webcam.</div>
+      </div>
 
-      <section class="card">
-        <div class="eyebrow">Inputs (each one separately)</div>
-        <div class="channel">
-          <div class="channel-head"><span>Face</span><b id="ch-face-label">waiting</b><span class="muted" id="ch-face-q">camera off</span></div>
-          <div class="channel-bar"><i id="ch-face-fill"></i></div>
-          <div class="channel-note">Face model's own guess from camera only (can differ from final).</div>
+      <div class="card pred-card">
+        <div class="eyebrow">2. Voice tone (mic)</div>
+        <div class="pred-main">
+          <span class="pred-emoji" id="voice-emoji">🎙️</span>
+          <div>
+            <div class="pred-label" id="ch-voice-label">off</div>
+            <div class="pred-sub" id="ch-voice-q">mic off</div>
+          </div>
         </div>
-        <div class="channel">
-          <div class="channel-head"><span>Voice tone</span><b id="ch-voice-label">off</b><span class="muted" id="ch-voice-q">mic off</span></div>
-          <div class="channel-bar voice"><i id="ch-voice-fill"></i></div>
-          <div class="channel-note">Voice-tone model's own guess from mic only (tone, not words). Can differ from final.</div>
-        </div>
-        <div class="channel">
-          <div class="channel-head"><span>Words</span><b id="ch-text-label">none</b><span class="muted" id="ch-text-q">no text</span></div>
-          <div class="channel-bar text"><i id="ch-text-fill"></i></div>
-          <div class="channel-note">Text model's own guess from words only. Used only if you type/transcribe.</div>
-        </div>
-      </section>
+        <div class="channel-bar voice"><i id="ch-voice-fill"></i></div>
+        <div class="channel-note">Real-time tone/prosody from mic (not words).</div>
+      </div>
 
-      <section class="card">
-        <div class="eyebrow">Add words (optional)</div>
-        <div class="text-entry">
-          <input id="text-input" type="text" placeholder="Type what you said / feel (optional)..." aria-label="Text to analyse">
-          <button id="btn-text" class="btn btn-small" type="button">Analyze</button>
+      <div class="card pred-card">
+        <div class="eyebrow">3. Speech words (router)</div>
+        <div class="pred-main">
+          <span class="pred-emoji" id="text-emoji">💬</span>
+          <div>
+            <div class="pred-label" id="ch-text-label">none</div>
+            <div class="pred-sub" id="ch-text-q">no words yet</div>
+          </div>
         </div>
-        <div id="text-info" class="status-box">No words yet. Typing works without any server. Recording uses the local router.</div>
+        <div class="channel-bar text"><i id="ch-text-fill"></i></div>
+        <div class="channel-note" id="text-note">Auto-transcribes with SraVaani/Cohere when enabled.</div>
+        <div id="text-info" class="status-box small">No transcript yet.</div>
         <details class="router-details">
-          <summary>Speech router (for transcription)</summary>
+          <summary>Router settings</summary>
           <div class="router-line">
-            <input id="router-url" type="url" value="http://127.0.0.1:8790" aria-label="Speech router URL" spellcheck="false">
+            <input id="router-url" type="url" value="http://127.0.0.1:8790" aria-label="Router URL" spellcheck="false">
             <button id="btn-health" class="btn btn-small" type="button">Check</button>
           </div>
           <div class="router-grid">
-            <select id="router-mode" aria-label="Speech routing mode">
-              <option value="auto">Auto (IndicΓåÆSraVaani, otherΓåÆCohere)</option>
-              <option value="indic">Indic ΓåÆ SraVaani</option>
-              <option value="foreign">Foreign ΓåÆ Cohere</option>
+            <select id="router-mode" aria-label="Mode">
+              <option value="auto">Auto (Indic→SraVaani, other→Cohere)</option>
+              <option value="indic">Indic → SraVaani</option>
+              <option value="foreign">Foreign → Cohere</option>
             </select>
-            <input id="router-lang" type="text" value="en" placeholder="language: en, hi, te..." aria-label="Language hint" spellcheck="false">
+            <input id="router-lang" type="text" value="en" placeholder="en / hi / te" aria-label="Language" spellcheck="false">
           </div>
-          <div id="router-status" class="status-box">Router not checked. Needed only for Record &amp; transcribe. Start: <code>python -m speech_router.server</code></div>
+          <div id="router-status" class="status-box">Router not checked.</div>
         </details>
-      </section>
-    </aside>
+      </div>
+    </section>
+
+    <section class="card final-card">
+      <div class="eyebrow">Final combined prediction (used for avatar)</div>
+      <div class="final-row">
+        <div class="final-emoji" id="emotion-emoji">😐🙂</div>
+        <div>
+          <div class="final-label" id="emotion-label">calm / neutral</div>
+          <div class="muted" id="emotion-sub">base: neutral (7 emotions) · confidence 0%</div>
+        </div>
+        <div class="conf-wrap">
+          <div class="confidence-track"><i id="confidence-fill"></i></div>
+          <span id="low-conf" class="pill pill-warn hidden">low confidence</span>
+        </div>
+      </div>
+      <div id="conflict" class="conflict hidden">Mixed signals: inputs disagree.</div>
+      <div id="prob-bars" class="prob-bars"></div>
+    </section>
   </main>
 
-  <footer>
-    <p><b>What is real-time?</b> Face + voice-tone are real-time in your browser. Speech-to-text is <b>not</b> automatic; it happens only when you press <b>Record 4s &amp; transcribe</b> (sent to your local router: SraVaani for Indic, Cohere for foreign) or when you type text.</p>
-  </footer>
+  <footer><p><b>Note:</b> 7 base emotions only. Face + voice tone are real-time. Words come from SraVaani/Cohere transcription when Record/Auto-transcribe is used. This is a signal demo, not mind reading.</p></footer>
 
   <script src="./assets/face_full_base.js"></script>
   <script src="./assets/face_full.js"></script>
@@ -116,4 +138,3 @@
   <script src="./app.js"></script>
 </body>
 </html>
-

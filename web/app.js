@@ -10,15 +10,15 @@ async function loadMediaPipe() {
 }
 
 const EMOTIONS = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"];
-const EMOJI = { anger: "😠", disgust: "🤢", fear: "😨", joy: "😄", neutral: "😐", sadness: "😢", surprise: "😲" };
+const EMOJI = { anger: "≡ƒÿá", disgust: "≡ƒñó", fear: "≡ƒÿ¿", joy: "≡ƒÿä", neutral: "≡ƒÿÉ", sadness: "≡ƒÿó", surprise: "≡ƒÿ▓" };
 const MOOD = {
-  anger:    { emoji: "😠🔥", label: "angry / tense" },
-  disgust:  { emoji: "🤢😖", label: "disgusted / uncomfortable" },
-  fear:     { emoji: "😨😰", label: "anxious / fearful" },
-  joy:      { emoji: "😄✨", label: "happy / positive" },
-  neutral:  { emoji: "😐🙂", label: "calm / neutral" },
-  sadness:  { emoji: "😢💧", label: "sad / low" },
-  surprise: { emoji: "😲😮", label: "surprised / alert" },
+  anger:    { emoji: "≡ƒÿá≡ƒöÑ", label: "angry / tense" },
+  disgust:  { emoji: "≡ƒñó≡ƒÿû", label: "disgusted / uncomfortable" },
+  fear:     { emoji: "≡ƒÿ¿≡ƒÿ░", label: "anxious / fearful" },
+  joy:      { emoji: "≡ƒÿäΓ£¿", label: "happy / positive" },
+  neutral:  { emoji: "≡ƒÿÉ≡ƒÖé", label: "calm / neutral" },
+  sadness:  { emoji: "≡ƒÿó≡ƒÆº", label: "sad / low" },
+  surprise: { emoji: "≡ƒÿ▓≡ƒÿ«", label: "surprised / alert" },
 };
 function describeMood(probs) {
   const idx = probs.map((p,i)=>[p,i]).sort((a,b)=>b[0]-a[0]);
@@ -27,7 +27,7 @@ function describeMood(probs) {
   const topP = idx[0][0], secP = idx[1][0];
   const m = MOOD[top];
   if (secP > 0.20 && (topP - secP) < 0.18) {
-    return { emoji: (EMOJI[top] || "😐") + (EMOJI[second] || ""), label: m.label + " + " + second };
+    return { emoji: (EMOJI[top] || "≡ƒÿÉ") + (EMOJI[second] || ""), label: m.label + " + " + second };
   }
   return { emoji: m.emoji, label: m.label };
 }
@@ -219,24 +219,40 @@ function updateUI() {
   renderProbBars(shown);
 
   const fTop = argmax(S.faceProbs);
-  el.chFaceLabel.textContent = S.cameraOn ? EMOTIONS[fTop] : "waiting";
+  const fLabel = EMOTIONS[fTop];
+  el.chFaceLabel.textContent = S.cameraOn ? (MOOD[fLabel]?.label || fLabel) : "waiting";
   el.chFaceQ.textContent = S.cameraOn ? `quality ${S.faceQuality.toFixed(2)}` : "camera off";
   el.chFaceFill.style.width = `${(S.cameraOn ? S.faceProbs[fTop] : 0) * 100}%`;
   el.chFaceFill.style.opacity = String(0.25 + 0.75 * S.faceQuality);
+  if (el.faceEmoji) el.faceEmoji.textContent = S.cameraOn ? (EMOJI[fLabel] || "😐") : "📷";
 
   const vTop = argmax(S.voiceProbs);
   const voiceActive = S.voiceQuality > 0.08;
-  el.chVoiceLabel.textContent = S.micOn ? (voiceActive ? EMOTIONS[vTop] : "listening (no speech)") : "off";
+  const vLabel = EMOTIONS[vTop];
+  el.chVoiceLabel.textContent = S.micOn ? (voiceActive ? (MOOD[vLabel]?.label || vLabel) : "listening...") : "off";
   el.chVoiceQ.textContent = S.micOn ? `signal ${S.voiceQuality.toFixed(2)}` : "mic off";
   el.chVoiceFill.style.width = `${(voiceActive ? S.voiceProbs[vTop] : 0) * 100}%`;
   el.chVoiceFill.style.opacity = voiceActive ? "1" : "0.25";
+  if (el.voiceEmoji) el.voiceEmoji.textContent = S.micOn ? (voiceActive ? (EMOJI[vLabel] || "🎙️") : "🎙️") : "🔇";
 
   const tTop = argmax(S.textProbs);
   const textActive = S.textQuality > 0.05;
-  el.chTextLabel.textContent = textActive ? EMOTIONS[tTop] : "none";
-  el.chTextQ.textContent = textActive ? "active" : "no text";
+  const tLabel = EMOTIONS[tTop];
+  el.chTextLabel.textContent = textActive ? (MOOD[tLabel]?.label || tLabel) : "none";
+  el.chTextQ.textContent = textActive ? "active" : "no words yet";
   el.chTextFill.style.width = `${(textActive ? S.textProbs[tTop] : 0) * 100}%`;
   el.chTextFill.style.opacity = textActive ? "1" : "0.25";
+  if (el.textEmoji) el.textEmoji.textContent = textActive ? (EMOJI[tLabel] || "💬") : "💬";
+
+  if (el.avatarBubble) {
+    const show = !el.avatarToggle || el.avatarToggle.checked;
+    el.avatarBubble.style.display = show ? "block" : "none";
+    if (show) {
+      el.avatarEmoji.textContent = mood.emoji;
+      el.avatarLabel.textContent = mood.label;
+      el.avatarSub.textContent = "predicted emotion (not face mirror)";
+    }
+  }
 
   el.badgeState.textContent = S.cameraOn ? "Camera on" : "Camera off";
 }
@@ -426,10 +442,10 @@ function renderLiveFrame() {
   }
   // small status
   ctx.fillStyle = "rgba(220,230,245,0.75)"; ctx.font = "12px Inter, sans-serif";
-  const info = `face q ${S.faceQuality.toFixed(2)} · voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"} · words ${S.textQuality.toFixed(2)}`;
+  const info = `face q ${S.faceQuality.toFixed(2)} ┬╖ voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"} ┬╖ words ${S.textQuality.toFixed(2)}`;
   ctx.fillText(info, w - ctx.measureText(info).width - 14, h - 12);
 
-  el.stageNote.textContent = found < 0.2 ? "No face detected — move into frame" : (speaking ? "Voice detected (tone used). Words need Record/transcribe." : "Face detected. Mic tone is " + (S.micOn ? "on" : "off") + ".");
+  el.stageNote.textContent = found < 0.2 ? "No face detected ΓÇö move into frame" : (speaking ? "Voice detected (tone used). Words need Record/transcribe." : "Face detected. Mic tone is " + (S.micOn ? "on" : "off") + ".");
   updateUI();
 }
 
@@ -469,8 +485,10 @@ async function startMic() {
     S._micSource = src;
     el.btnMic.textContent = "Stop mic";
     el.btnRecord.disabled = false;
-    el.micStatus.textContent = "Mic on (tone analysis active; words not auto-transcribed)";
+    el.micStatus.textContent = "Mic on (tone real-time; auto-transcribe " + (S.autoTranscribeOn || (el.autoTranscribe && el.autoTranscribe.checked) ? "on" : "off") + ")";
     pumpVad();
+    // auto-start transcription if checkbox is checked
+    if (el.autoTranscribe && el.autoTranscribe.checked) { S.autoTranscribeOn = true; autoTranscribeLoop(); }
   } catch (e) {
     console.error(e);
     setStatus(el.textInfo, "Mic unavailable: " + (e.message || e) + ". Face and typed text still work.", "err");
@@ -479,6 +497,8 @@ async function startMic() {
 
 function stopMic() {
   S.micOn = false;
+  S.autoTranscribeOn = false;
+  if (el.autoTranscribe) el.autoTranscribe.checked = false;
   S.autoTranscribeOn = false;
   if (el.autoTranscribe) el.autoTranscribe.checked = false;
   if (S.micStream) { for (const t of S.micStream.getTracks()) t.stop(); S.micStream = null; }
@@ -503,21 +523,30 @@ function pumpVad() {
   S.vadLevel = S.vadSmooth;
   const now = performance.now() / 1000;
   if (S.vadSmooth > 0.22) S.lastSpeechTs = now;
-  // prosody every ~0.5s while speaking (real-time tone)
-  if ((now - S.lastSpeechTs) < 0.5 && (now - S.lastVoiceInferTs) > 0.5 && window.AudioFeatures) {
+  // prosody every ~1s from last ~1.5s of mic audio (real-time tone)
+  if ((now - S.lastVoiceInferTs) > 1.0 && window.AudioFeatures && S._rolling && S._rolling.length > 0) {
     S.lastVoiceInferTs = now;
     try {
+      const chunks = S._rolling.slice(-20);
+      let len = 0; for (const c of chunks) len += c.length;
+      const merged = new Float32Array(len);
+      let off = 0; for (const c of chunks) { merged.set(c, off); off += c.length; }
       const srcRate = S.audioCtx.sampleRate || 48000;
       const ratio = srcRate / 16000;
-      const outN = Math.floor(buf.length / ratio);
+      const outN = Math.floor(merged.length / ratio);
       const ds = new Float32Array(outN);
-      for (let i = 0; i < outN; i++) ds[i] = buf[Math.floor(i * ratio)] || 0;
-      const feats = window.AudioFeatures.extract(ds, 16000);
-      S.voiceProbs = mlpProbs(PROSODY_MODEL, feats, true);
-      S.voiceQuality = clamp(0.35 + S.vadSmooth * 0.65, 0, 1);
-    } catch (e) { /* ignore */ }
-  } else if ((now - S.lastSpeechTs) >= 0.5) {
-    S.voiceQuality = Math.max(0, S.voiceQuality * 0.92);
+      for (let i = 0; i < outN; i++) ds[i] = merged[Math.floor(i * ratio)] || 0;
+      let sum = 0; for (let i = 0; i < ds.length; i++) sum += ds[i] * ds[i];
+      const rms = Math.sqrt(sum / Math.max(ds.length, 1));
+      const db = 20 * Math.log10(rms + 1e-8);
+      if (db > -55) {
+        const feats = window.AudioFeatures.extract(ds, 16000);
+        S.voiceProbs = mlpProbs(PROSODY_MODEL, feats, true);
+        S.voiceQuality = clamp(0.25 + clamp((db + 55) / 35, 0, 1) * 0.75, 0, 1);
+      } else {
+        S.voiceQuality = Math.max(0, S.voiceQuality * 0.9);
+      }
+    } catch (e) { console.warn('prosody error', e); }
   }
   setTimeout(pumpVad, 60);
 }
@@ -594,7 +623,7 @@ function applyText(text, source) {
   S.textAt = performance.now() / 1000;
   const top = EMOTIONS[argmax(res.probs)];
   const conf = Math.round(Math.max(...res.probs) * 100);
-  setStatus(el.textInfo, `Words (${source}): "${S.textSnippet}" → ${top} (${conf}%).`, "ok");
+  setStatus(el.textInfo, `Words (${source}): "${S.textSnippet}" ΓåÆ ${top} (${conf}%).`, "ok");
   updateUI();
 }
 
@@ -667,5 +696,7 @@ el.btnHealth.addEventListener("click", checkRouter);
 
 renderProbBars(uniform());
 drawIdle();
+if (el.autoTranscribe) S.autoTranscribeOn = !!el.autoTranscribe.checked;
 updateUI();
 console.log("AffectAR live ready");
+
