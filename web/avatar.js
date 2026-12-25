@@ -83,8 +83,8 @@ export async function initAvatar(canvas) {
   fill.position.set(-3, 1, 2);
   scene.add(fill);
 
-  const camera = new THREE.PerspectiveCamera(45, canvas.clientWidth / Math.max(canvas.clientHeight,1), 0.1, 100);
-  camera.position.set(0, 1.45, 2.2);
+  const camera = new THREE.PerspectiveCamera(35, canvas.clientWidth / Math.max(canvas.clientHeight,1), 0.1, 100);
+  camera.position.set(0, 1.58, 1.05);
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -92,9 +92,9 @@ export async function initAvatar(canvas) {
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.target.set(0, 1.45, 0);
-  controls.minDistance = 0.8;
-  controls.maxDistance = 4;
+  controls.target.set(0, 1.52, 0);
+  controls.minDistance = 0.6;
+  controls.maxDistance = 3;
   controls.enablePan = false;
 
   const faceMeshes = [];
