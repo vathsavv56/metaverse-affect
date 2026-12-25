@@ -580,12 +580,32 @@ function roundRect(x, y, w, h, r) {
 async function startMic() {
   if (S.micOn) return;
   try {
-    S.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+    S.micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1
+      },
+      video: false
+    });
     S.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const src = S.audioCtx.createMediaStreamSource(S.micStream);
+    // simple noise cleanup: high-pass removes low rumble, compressor smooths levels
+    const highpass = S.audioCtx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 120;
+    const compressor = S.audioCtx.createDynamicsCompressor();
+    compressor.threshold.value = -40;
+    compressor.knee.value = 20;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.01;
+    compressor.release.value = 0.2;
     S.analyser = S.audioCtx.createAnalyser();
     S.analyser.fftSize = 1024;
-    src.connect(S.analyser);
+    src.connect(highpass);
+    highpass.connect(compressor);
+    compressor.connect(S.analyser);
     // processor to capture raw samples for recording
     const processor = S.audioCtx.createScriptProcessor(4096, 1, 1);
     S._proc = processor;
@@ -601,7 +621,8 @@ async function startMic() {
       const maxChunks = Math.ceil((S.audioCtx.sampleRate * 6) / 4096);
       if (S._rolling.length > maxChunks) S._rolling.splice(0, S._rolling.length - maxChunks);
     };
-    src.connect(processor);
+    // use cleaned audio for capture/analysis
+    compressor.connect(processor);
     processor.connect(S.audioCtx.destination); // required in some browsers
     S.micOn = true;
     S._micSource = src;
