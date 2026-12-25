@@ -1,4 +1,6 @@
-﻿v3
+﻿v4.1
 - v1: baseline
-- v2: enet_b0_8 face + prosody voice + tfidf text
-- v3: enet_b2_8 face + wav2vec2 SER voice (text dropped), single Start button
+- v2: better face model
+- v3: face+voice only (HSEmotion B2 + wav2vec2 SER), single Start
+- v3.1: wav2vec2 fp16 + longer audio window
+- v4.1: Kate 3D avatar (ReadyPlayerMe) + Camera/Avatar toggle + emotion-reactive face + voice stability fix
