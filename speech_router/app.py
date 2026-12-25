@@ -183,9 +183,19 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
         if _FACE.get("voice_sess") is None:
             from pathlib import Path
             root = Path(__file__).resolve().parent.parent / "models"
-            model_path = root / "wav2vec2_emotion_q4.onnx"
-            if not model_path.exists():
-                return {"ok": False, "error": f"model not found: {model_path}"}
+            # v3.1: prefer higher-quality quantization for accuracy (fits 8GB RAM)
+            candidates = [
+                "wav2vec2_emotion_fp16.onnx",
+                "wav2vec2_emotion_q4f16.onnx",
+                "wav2vec2_emotion_q4.onnx",
+            ]
+            model_path = None
+            for name in candidates:
+                if (root / name).exists():
+                    model_path = root / name
+                    break
+            if model_path is None:
+                return {"ok": False, "error": f"voice model not found in {root}"}
             _FACE["voice_sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
             _FACE["voice_model_name"] = model_path.name
             # model labels: angry, calm, disgust, fearful, happy, sad, surprised
