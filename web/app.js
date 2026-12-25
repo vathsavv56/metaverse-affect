@@ -271,6 +271,27 @@ function renderProbBars(probs, highlightTop = true) {
   }).join("");
 }
 
+
+let _viewMode = 'camera';
+function setViewMode(mode) {
+  _viewMode = mode;
+  const cam = mode === 'camera';
+  if (el.cameraWrap) el.cameraWrap.style.display = cam ? '' : 'none';
+  if (el.avatarWrap) el.avatarWrap.style.display = cam ? 'none' : '';
+  if (el.btnViewCamera) el.btnViewCamera.classList.toggle('active', cam);
+  if (el.btnViewAvatar) el.btnViewAvatar.classList.toggle('active', !cam);
+  if (window.__avatar) {
+    window.__avatar.setVisible(!cam);
+    if (!cam) window.__avatar.resize();
+  }
+}
+function pushEmotionToAvatar(label) {
+  try {
+    if (window.__avatar && typeof window.__avatar.setEmotion === 'function') {
+      window.__avatar.setEmotion(label);
+    }
+  } catch (e) { /* ignore */ }
+}
 function updateUI() {
   const hasSignal = S.cameraOn || S.micOn || S.textQuality > 0.05;
   const shown = S.emaProbs || S.fusedProbs;
