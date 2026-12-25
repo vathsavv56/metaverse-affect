@@ -1,0 +1,292 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{url}
+\usepackage{multirow}
+\usepackage{balance}
+\usepackage{xcolor}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage[hidelinks]{hyperref}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\begin{document}
+
+\title{Quality-Aware Multimodal Emotion Tracking for Lightweight Real-Time Affective WebAR/Metaverse Avatars}
+
+\author{\IEEEauthorblockN{Vathsav}
+\IEEEauthorblockA{AffectAR Project\\
+Repository: \url{https://github.com/vathsavv56/metaverse-affect}\\
+Demo: local-first browser WebAR (replay + live camera)}}
+
+\maketitle
+
+\begin{abstract}
+Real-time affective WebAR avatars must estimate expressed emotion inside a browser frame budget while face tracking, speech, and text signals degrade independently under dim light, occlusion, noise, and recognition delay. This paper presents AffectAR, a local-first prototype that measures signal quality before trusting a modality. The system combines MediaPipe face blendshapes, a tiny blendshape-to-emotion MLP, a quality-aware One Euro pose/anchor filter, speech-aware face gating, handcrafted prosody features, lightweight text emotion classification, and quality-plus-entropy late fusion with hysteresis. We evaluate the components with reproducible offline measurements: GoEmotions 7-class text classification (browser-sized TF--IDF + logistic regression), RAF-DB blendshape face recognition under clean/glasses/bar/dim corruptions, MELD text+prosody fusion under additive noise, a MUStARD valence-conflict probe, and a tracking simulation. Results are mixed and reported honestly. The browser text model reaches macro-F1 0.515 (95\% bootstrap CI [0.490, 0.540]) with ECE reduced from 0.044 to 0.020 after temperature scaling. The RAF-DB face model reaches clean macro-F1 0.450 (found-only 0.486) but drops to 0.290 with glasses, 0.091 with an eye-bar occlusion, and 0.377 in dim light; region-dropout augmentation does not improve robustness. On MELD, quality+entropy fusion improves over equal-weight fusion by 1.9 macro-F1 points at 0 dB SNR (0.234 vs. 0.215) but misses the +3-point target. The MUStARD conflict flag is negative for sarcasm detection (AUC 0.527; accuracy 0.535 vs. 0.540 majority baseline) and is therefore treated only as a mismatch signal. In tracking simulation, the quality-aware One Euro reduces dim jitter by 47\% versus a tuned fixed filter (1.20 px vs. 2.28 px) at 33.3 ms lag, and matches MindAR-style dim jitter with about 100 ms less lag. The speech router supports local-first multilingual transcription routing (foreign$\rightarrow$Cohere Transcribe, Indic$\rightarrow$SraVaani 1.0 GGUF imported into Hex; Indic audio is never routed to Cohere), but no large WER/latency benchmark is claimed.
+\end{abstract}
+
+\begin{IEEEkeywords}
+WebAR, affective computing, multimodal fusion, One Euro filter, blendshapes, prosody, privacy, uncertainty, metaverse avatar
+\end{IEEEkeywords}
+
+\section{Introduction}
+A browser-based affective avatar has to solve two coupled problems in real time: keep a virtual overlay stable on a moving face, and estimate expressed affect from noisy multimodal signals. The two jobs interfere. Stronger smoothing suppresses jitter but adds latency; larger recognition models consume frame budget; dim light and occlusion weaken face cues; and speech recognition arrives late, may fail on accents, and can be wrong in noisy rooms. For a WebAR/metaverse avatar, a wrong but confident emotion label is not just inaccurate---it is visibly distracting.
+
+This work asks a narrow, testable question: \emph{can a laptop-browser system that measures its own signal quality and adjusts filtering and fusion accordingly improve stability/robustness over fixed baselines, while remaining local-first and honest about uncertainty?} We implement AffectAR, a lightweight prototype with a Baseline/Proposed toggle. The ``Proposed'' path adds quality-aware One Euro filtering, speech-aware face gating, quality+entropy fusion, hysteresis, and a mismatch flag; the ``Baseline'' path keeps fixed filtering and simpler fusion.
+
+The contributions are implementation-and-measurement contributions, not claims of state-of-the-art emotion recognition:
+\begin{enumerate}
+    \item A quality-aware WebAR tracking/filtering design that uses measured brightness/noise to adapt One Euro smoothing, evaluated against no-filter, MindAR-style, and tuned fixed-filter baselines.
+    \item A lightweight multimodal affect pipeline over MediaPipe blendshapes, prosody, and optional text, with uncertainty/quality visible in the UI.
+    \item A local-first multilingual speech routing design: foreign speech can use Cohere Transcribe through Hex, while Indic speech is routed to SraVaani 1.0 GGUF imported into Hex; auto mode never routes Indic audio to Cohere.
+    \item Reproducible measurements with explicit negative/partial results: RAF-DB robustness/dropout, MELD noisy fusion, MUStARD mismatch probe, and tracking simulation.
+\end{enumerate}
+
+\section{Related Work and Gap Map}
+Table~\ref{tab:literature} summarizes the 23 papers used as the design audit (P1--P23). The same papers motivate seven gaps (G1--G7): G1 dark/quality-unaware smoothing, G2 speech-induced facial motion, G3 heavy robust FER versus brittle lightweight cues, G4 late/noisy/asr text, G5 text-only missing tone/sarcasm, G6 missing-vs-bad modality fusion, and G7 offline scores ignoring live stability.
+
+\begin{table*}[!t]
+\caption{Literature audit (P1--P23): one-line method and concrete limitation for this project. Gap tags show which project gap each paper informs.}
+\label{tab:literature}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}P{0.45cm}P{1.6cm}P{1.5cm}Y Y P{0.7cm}@{}}
+\toprule
+ID & Citation & Venue & Method (1 line) & Concrete limitation for this project & Gap \\
+\midrule
+P1 & Casiez et al. 2012 & ACM CHI & One Euro speed-adaptive low-pass filter for noisy interactive signals. & Two hand-tuned parameters; no explicit light/signal-quality input. & G1 \\
+P2 & Kartynnik et al. 2019 & CVPRW AR/VR & Real-time 468-point face mesh with temporal filtering on mobile GPUs. & Mobile GPU FPS does not establish browser/WebAR latency under our stack. & G1,G7 \\
+P3 & Bazarevsky et al. 2019 & arXiv/CVPRW & BlazeFace lightweight face detector for mobile GPUs. & Detector jitter required a special fix; not evaluated as a browser tracking pipeline. & G1 \\
+P4 & Qiao et al. 2019 & Proc. IEEE & Survey of Web AR systems, computation, and networking constraints. & Predates modern in-browser ML stacks; no face-tracking jitter/lag measurements. & G7 \\
+P5 & Angeleri et al. 2021 & VISIGRAPP & Measures CPU/RAM cost of Web AR marker types on smartphones. & Marker-based only; no face tracking, emotion, jitter, or lag analysis. & G7 \\
+P6 & Yi \& Anantrasirichai 2024 & Sensors & Low-light tracking with denoising/enhancement stages. & Heavy generic-object tracker; added compute unsuitable for per-frame browser face overlay. & G1 \\
+P7 & Savchenko 2021 & IEEE SISY & Lightweight multi-task CNN facial expression/attribute recognition. & Still-image evaluation; no talking-face or browser latency test. & G2,G3 \\
+P8 & Savchenko 2022 & arXiv & Frame-level EfficientNet for mobile affect prediction. & Video expression F1 is modest (0.38); unconstrained video degrades sharply. & G3,G7 \\
+P9 & Wang et al. 2020 & IEEE TIP & Region-attention network for occlusion/pose-robust FER. & Region crops and CNN backbone are costly per browser frame. & G3 \\
+P10 & Ding et al. 2020 & arXiv & Landmark-guided occlusion-adaptive deep FER network. & Heavy ResNet50 backbone; small synthetic occlusion test; still images. & G3 \\
+P11 & Kim \& Mower Provost 2014 & ACM MM & Reduces speech-caused variability in facial emotion features. & Needs speech timing/features not exposed by browser Web Speech API. & G2 \\
+P12 & Attrah 2025 & arXiv/Frontiers & LSTM emotion estimation from MediaPipe blendshapes. & Reported labels/settings are not directly comparable (e.g., 3-class journal setting); no occlusion/pose/light breakdown. & G2,G3 \\
+P13 & Mach\'a\v{c}ek et al. 2023 & IJCNLP-AACL Demo & Whisper-Streaming real-time ASR system. & 3.3 s average latency on server GPU, far above laptop-browser budget. & G4 \\
+P14 & Javed et al. 2023 & Interspeech & Svarah benchmark for Indian-accent English ASR. & Evaluates ASR systems, not browser on-device speech recognition or Indic routing. & G4 \\
+P15 & Demszky et al. 2020 & ACL & GoEmotions dataset and BERT baselines for fine-grained text emotion. & Written Reddit comments, not spontaneous speech transcripts. & G5 \\
+P16 & Castro et al. 2019 & ACL & MUStARD multimodal sarcasm detection dataset/model. & Scripted TV clips with offline features; not a live browser mismatch signal. & G5 \\
+P17 & Wagner et al. 2023 & IEEE TPAMI & Transformer speech emotion models (wav2vec2/HuBERT) and valence analysis. & Large transformer models and fairness gaps; heavy for local browser inference. & G5 \\
+P18 & Poria et al. 2019 & ACL & MELD multimodal conversational emotion dataset/baselines. & Low annotator agreement (Fleiss kappa 0.43 reported overall; emotion ambiguity) and multi-face scenes. & G6,G7 \\
+P19 & Zhao et al. 2021 & ACL-IJCNLP & Missing-modality imagination network for emotion recognition. & Targets missing modalities, not present-but-noisy/low-quality modalities. & G6 \\
+P20 & Zhang et al. 2023 & ICML & Quality-aware multimodal fusion using energy/uncertainty weighting. & Fusion quality depends on uncertainty calibration; uncertainty is not measured signal quality. & G6 \\
+P21 & Zhang et al. 2023 & arXiv & Alternating unimodal adaptation for multimodal representation learning. & Training-time balancing method; no live per-frame quality signals. & G6 \\
+P22 & Chhatre et al. 2025 & Front. Comput. Sci. & User study of speech-driven emotional 3D avatars in VR. & VR headset/workstation, pre-generated clips, only two emotions. & G7 \\
+P23 & Ortmann et al. 2024 & ACII & FER under HMD occlusion (EmojiHeroVR). & HMD occlusion differs from webcam glasses/eye-bar occlusion. & G3 \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{System and Method}
+\subsection{Browser pipeline}
+The web demo runs in Chrome. MediaPipe Face Landmarker provides face presence, blendshapes, and a face transform. A face crop luma estimate provides a quality signal. Audio is processed as mic energy/VAD features for gating and as prosody features for the fusion experiment path. Text emotion is computed by a small TF--IDF + logistic-regression model exported for browser use. A replay mode runs scripted scenarios without hardware; live mode uses the camera/mic when assets are available.
+
+\subsection{Quality-aware One Euro filter (G1)}
+For a scalar signal $x_t$ (anchor/pose component), One Euro filtering uses
+\begin{equation}
+\hat{x}_t = \alpha x_t + (1-\alpha)\hat{x}_{t-1}, \quad \alpha=\frac{r}{1+r},\; r=2\pi f_c \Delta t.
+\end{equation}
+The cutoff adapts with speed magnitude $|\dot{x}_t|$: $f_c=f_{\min}+\beta|\dot{x}_t|$. The proposed quality-aware variant modulates the minimum cutoff by normalized brightness $L$ and suppresses tiny speed changes using a noise floor proportional to $\sigma(L)$:
+\begin{align}
+f_{\min}(t) &= f_0 \,\mathrm{clip}(L_t/L_{ref},\kappa,1),\\
+f_c(t) &= f_{\min}(t) + \beta\max(0,|\dot{x}_t|-k\sigma(L_t)).
+\end{align}
+The simulation calibrates $\sigma(L)$ from hold-still traces and tunes $(f_0,\beta,\kappa,k)$ on calibration seeds.
+
+\subsection{Speech-aware face gating (G2)}
+Speaking moves jaw/lips for phonation, not only affect. We train two tiny MLPs: a full 52-blendshape model and a speech-safe 29-blendshape model that drops jaw/lip motion coefficients. The output is blended by speech probability $s_t$:
+\begin{equation}
+ p_{face}=(1-s_t)p_{full}+s_t p_{safe}.
+\end{equation}
+This is evaluated on RAF-DB (face robustness) and RAVDESS Actor\_01 as a small unseen-actor speech-gating probe.
+
+\subsection{Reliability and occlusion handling (G3)}
+The face quality score combines detection, brightness, and yaw:
+\begin{equation}
+ q_f = \mathrm{clip}\!\left(\frac{L-L_{min}}{L_{ref}-L_{min}},0,1\right)\cdot\max(0,\cos\psi)^{\eta}\cdot\mathbb{1}[\text{face found}].
+\end{equation}
+Low $q_f$ is surfaced in the UI and used by fusion. We also tested region dropout (zeroing eye/mouth-related inputs during training) as an occlusion augmentation; this is reported as negative when it hurts.
+
+\subsection{Late text alignment and conflict signal (G4, G5)}
+Text arrives after speech. The design keeps a ring buffer of face posteriors and aligns an utterance to its speech interval using VAD timestamps. For conflict, valence is computed as
+\begin{equation}
+ v(p)=p_{joy}-(p_{anger}+p_{disgust}+p_{fear}+p_{sadness}),
+\end{equation}
+and a mismatch flag is raised when $|v(\bar{p}_f)-v(p_t)|>\theta$. This is \emph{not} a sarcasm detector; MUStARD is used as an honesty check.
+
+\subsection{Quality+entropy fusion (G6)}
+For modality $m$ with logits $z_m$, temperature $T_m$, quality $q_m$, and normalized entropy $H_m$,
+\begin{align}
+ p_m &= \mathrm{softmax}(z_m/T_m),\\
+ H_m &= -\frac{1}{\log K}\sum_k p_{m,k}\log p_{m,k},\\
+ w_m &= \frac{q_m (1-H_m)^{\gamma}+\epsilon}{\sum_j [q_j(1-H_j)^{\gamma}+\epsilon]},\quad p=\sum_m w_m p_m.
+\end{align}
+If all qualities are near zero, the UI reports low confidence rather than over-trusting the fused label. Hysteresis (G7) smooths probabilities and requires a margin/hold before switching labels.
+
+\subsection{Local-first multilingual speech router}
+The Hex speech router is a local FastAPI service. Routing policy is deterministic: \texttt{auto} selects SraVaani 1.0 GGUF (imported into Hex as a custom model) for Indic language hints, and Cohere Transcribe for foreign/unknown speech. Indic audio is never routed to Cohere. The router runs on \texttt{127.0.0.1}, supports mock mode for tests, and is covered by 200 passing tests in the repository. This is an integration/privacy result, not a multilingual ASR accuracy benchmark.
+
+\section{Experimental Setup}
+\subsection{Datasets and protocol}
+We use public datasets for component evaluation: GoEmotions (text; 7-class Ekman mapping), RAF-DB basic (face; 7 classes), RAVDESS Actor\_01 speech subset (speech-gating probe), MELD (text+prosody fusion; dev/test splits), and MUStARD (mismatch probe). The tracking simulation uses synthetic 12 s traces (6 s hold still, 6 s head motion) at bright/dim luma with calibration/test seeds separated.
+
+\subsection{Metrics}
+Classification is reported as accuracy and macro-F1; text also reports 95\% bootstrap CI and ECE before/after temperature scaling. Face reports found-rate and found-only metrics. Fusion reports macro-F1 under clean/20/10/0 dB SNR. MUStARD reports ROC-AUC and thresholded accuracy/F1 against the majority baseline. Tracking reports RMS jitter (px), phase lag (ms), motion RMSE, and Python-loop throughput.
+
+\subsection{Implementation constraints}
+Training/extraction ran in a Codespace (Python/venv, CPU) with datasets under \texttt{~/job/data}; the paper PDF was compiled in the same Codespace because local LaTeX was unavailable. The web demo is static and can be served locally; live camera mode requires MediaPipe WASM/model assets not committed due to size/licensing hygiene.
+
+\section{Results}
+\subsection{Text emotion (GoEmotions)}
+Table~\ref{tab:text} shows the browser-sized model used by the demo. The 4k-feature TF--IDF+LR model is close to the 30k-feature model but much smaller (125 KB float32 vs. 937.5 KB), making it the practical browser choice. Temperature scaling improves calibration (ECE 0.044 to 0.020) without changing accuracy.
+
+\begin{table}[h]
+\caption{GoEmotions 7-class text results (test split).}
+\label{tab:text}
+\centering
+\scriptsize
+\begin{tabular}{lccccc}
+\toprule
+Model & Acc. & Macro-F1 & 95\% CI & ECE raw/cal & Size \\
+\midrule
+TF--IDF+LR 30k & 0.621 & 0.510 & [0.483,0.534] & 0.044/0.019 & 937.5 KB \\
+TF--IDF+LR 4k & 0.614 & 0.515 & [0.490,0.540] & 0.044/0.020 & 125.0 KB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Face robustness (RAF-DB) and speech-gate probe (RAVDESS)}
+Table~\ref{tab:face} reports RAF-DB macro-F1 means over three seeds. The full 52-blendshape model is best on clean RAF-DB. Region dropout is negative: it lowers clean and corrupted performance. Reliability bins show the intended quality signal: in clean frames, low-$q$ samples (bin [0,0.2], 13.7\% coverage) have accuracy 0.164, while high-$q$ bins are 0.43--0.45; in the eye-bar condition, 86.5\% of samples fall in low-$q$ with mean $q$ 0.091.
+
+RAVDESS Actor\_01 (52 clips, 1947 frames) is used as a small unseen-actor speech-gate probe. Clip macro-F1 is low overall: full\_base 0.171, full\_drop 0.206, safe 0.093, VAD-gated 0.203/0.202. The +3 point G2 target is not met; this is negative/partial evidence.
+
+\begin{table}[h]
+\caption{RAF-DB 7-class blendshape MLP (3 seeds, 490 test images). Values are macro-F1 mean; found-only shown for clean.}
+\label{tab:face}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+Model & Clean & Glasses & Eye bar & Dim & Clean found-only \\
+\midrule
+Full base (52) & 0.450 & 0.290 & 0.091 & 0.377 & 0.486 \\
+Safe base (29) & 0.435 & 0.257 & 0.093 & 0.361 & 0.471 \\
+Full + region dropout & 0.416 & 0.253 & 0.076 & 0.319 & 0.452 \\
+Safe + region dropout & 0.389 & 0.189 & 0.078 & 0.280 & 0.429 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{MELD fusion under noise}
+MELD has 9988 train and 2610 test utterances. Prosody-only is weak but degrades under noise (0.145 clean to 0.093 at 0 dB). Text-only is stable (0.237 macro-F1) because text is not noised. Quality+entropy fusion is slightly better than equal fusion in clean conditions (0.243 vs. 0.241) and gives a +1.9 point gain at 0 dB (0.234 vs. 0.215), but does not reach the +3 point target. The audio-missing control preserves text-only behavior.
+
+\begin{table}[h]
+\caption{MELD macro-F1 under additive audio noise (test $n=2610$).}
+\label{tab:meld}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Model & Clean & 20 dB & 10 dB & 0 dB \\
+\midrule
+Audio/prosody only & 0.145 & 0.163 & 0.127 & 0.093 \\
+Text only & 0.237 & 0.237 & 0.237 & 0.237 \\
+Equal fusion & 0.241 & 0.234 & 0.227 & 0.215 \\
+Entropy fusion & 0.242 & 0.237 & 0.229 & 0.216 \\
+Quality+entropy & 0.243 & 0.240 & 0.231 & 0.234 \\
+Q+E, audio missing & 0.237 & 0.237 & 0.237 & 0.237 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{MUStARD mismatch probe}
+The MUStARD probe (200 valid clips: 92 sarcastic, 108 non-sarcastic) checks whether $d_v=|v(text)-v(audio)|$ flags sarcasm. It does not: AUC is 0.527. At $\theta=0.25$, accuracy is 0.535, below the majority baseline 0.540 (F1 0.528, balanced accuracy 0.537). The result is negative for sarcasm detection and is reported only as a valence-mismatch signal.
+
+\subsection{Tracking simulation}
+Table~\ref{tab:tracking} and Fig.~\ref{fig:tracking} summarize T1--T4. The quality-aware filter (T4) is not the lowest-lag option and not always the lowest-jitter option in bright light; its value is the dim-light tradeoff. Compared with the tuned fixed filter (T3), T4 reduces dim jitter from 2.28 px to 1.20 px (47\%) with lag increasing from 6.7 ms to 33.3 ms. Compared with MindAR-style (T2), T4 has similar dim jitter (1.20 vs. 1.25 px) but much lower lag (33.3 ms vs. 133.3 ms).
+
+\begin{table}[h]
+\caption{Tracking simulation (30 FPS, 12 s, 5 seeds/condition). Jitter is RMS px; lag is phase lag ms.}
+\label{tab:tracking}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Setup & Bright jitter & Dim jitter & Bright lag & Dim lag \\
+\midrule
+T1 none & 1.80 & 4.06 & 0.0 & 0.0 \\
+T2 MindAR-style & 0.54 & 1.25 & 133.3 & 133.3 \\
+T3 fixed tuned & 0.93 & 2.28 & 0.0 & 6.7 \\
+T4 quality-aware & 0.87 & 1.20 & 6.7 & 33.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/tracking_tradeoff.png}\\[2pt]
+\includegraphics[width=\columnwidth]{figures/tracking_timeseries.png}
+\caption{Tracking simulation. Top: jitter--lag tradeoff in bright and dim conditions. Bottom: representative dim-seed time series showing T4 smoothing noisy hold-still segments while tracking motion.}
+\label{fig:tracking}
+\end{figure}
+
+\section{Discussion: What Is Solved, Partial, Not Solved}
+\textbf{Solved (within scope).} The project delivers a working local-first prototype: browser replay/live demo, quality-aware filter implementation, quality+entropy fusion, calibration/hysteresis utilities, reproducible measurement scripts, and a local Hex speech router with deterministic Indic/foreign routing policy. The tracking simulation supports the G1 mechanism: quality-aware smoothing can reduce dim jitter relative to a tuned fixed filter.
+
+\textbf{Partially solved.} G6 is partially supported: Q+E fusion improves over equal fusion at 0 dB by 1.9 points and degrades gracefully when audio is missing, but the absolute MELD macro-F1 is low and the +3-point target is not met. G2 is partial/negative: speech-aware gating is implemented and evaluated, but RAVDESS evidence does not show a clear +3 clip-F1 gain. G3 is partial: the reliability score behaves as intended (low-$q$ samples are less accurate), but robustness interventions are insufficient and region dropout is negative.
+
+\textbf{Not solved.} G5 sarcasm detection is not supported by MUStARD (near-majority performance). Face recognition under strong occlusion/dim lighting remains weak (eye-bar macro-F1 0.091). The MELD/GoEmotions text domain shift and weak prosody model limit multimodal gains. No large real-user WebAR latency study, no clinical/inner-emotion validation, and no large multilingual WER/latency benchmark for SraVaani/Cohere are provided.
+
+\section{Limitations}
+The measurements are honest but narrow. RAF-DB, RAVDESS, MELD, and MUStARD are acted, curated, or scripted; in-the-wild webcam/WebAR performance may differ. The face model is a small MLP over blendshapes and is domain-shifted from RAF-DB images to MediaPipe blendshapes. The RAVDESS probe uses Actor\_01 only and is not a full cross-actor study. MELD text scores are limited by GoEmotions-to-dialogue domain shift and by weak handcrafted prosody features (val F1 0.160). The MUStARD mismatch flag does not detect sarcasm. The tracking result is simulation-based, not a user-device measurement on physical phones/laptops. The speech router integration is verified on small samples and unit tests; SraVaani/Cohere are not benchmarked for large multilingual WER or end-to-end latency.
+
+\section{Ethics and Privacy}
+AffectAR estimates \emph{expressed affect} from observable signals; it does not infer inner mental state, diagnosis, or personality. Labels should be shown with confidence/quality and can be wrong. The demo is local-first: camera frames, microphone audio, and blendshape features are processed in the browser tab; no frames/audio are uploaded by the web app. The speech router binds to \texttt{127.0.0.1} and receives only explicitly uploaded audio. No analytics, accounts, or cloud emotion inference are used in the demo path. Any deployment should obtain consent, allow opt-out, avoid high-stakes use, and disclose uncertainty.
+
+\section{Conclusion}
+AffectAR shows that a lightweight WebAR affect pipeline can be built around quality measurement rather than confidence alone. The strongest positive evidence is in tracking simulation and calibration: quality-aware filtering improves the dim-jitter/lag tradeoff, and text calibration reduces ECE. Multimodal robustness gains are modest and sometimes negative, especially for occlusion augmentation and sarcasm mismatch detection. These negative results are useful: they indicate where browser affective avatars should avoid overclaiming and where better data, domain adaptation, and on-device speech/fusion models are needed.
+
+\section*{Reproducibility}
+Code, scripts, and measured JSON outputs are in the repository. The web demo runs via \texttt{python -m http.server} in \texttt{web/}. The speech router runs locally via \texttt{python -m speech\_router.server}; mock mode uses \texttt{AFFECTAR\_SPEECH\_MOCK=1}. Paper figures are in \texttt{paper/figures/} and result JSONs in \texttt{results/}.
+
+\begin{thebibliography}{00}
+\bibitem{p1} G. Casiez, N. Roussel, and D. Vogel, ``1\texteuro{} Filter: A Simple Speed-based Low-pass Filter for Noisy Input in Interactive Systems,'' in \emph{Proc. ACM CHI}, 2012, pp. 2527--2530.
+\bibitem{p2} Y. Kartynnik, A. Ablavatski, I. Grishchenko, and M. Grundmann, ``Real-time Facial Surface Geometry from Monocular Video on Mobile GPUs,'' in \emph{CVPR Workshops}, 2019.
+\bibitem{p3} V. Bazarevsky, Y. Kartynnik, A. Vakunov, K. Raveendran, and M. Grundmann, ``BlazeFace: Sub-millisecond Neural Face Detection on Mobile GPUs,'' arXiv:1907.05047, 2019.
+\bibitem{p4} X. Qiao, P. Ren, S. Dustdar, L. Liu, H. Ma, and J. Chen, ``Web AR: A Promising Future for Mobile Augmented Reality---State of the Art, Challenges, and Insights,'' \emph{Proc. IEEE}, vol. 107, no. 4, pp. 651--666, 2019.
+\bibitem{p5} S. Angeleri, F. Marini, D. Alvarez, G. Leale, and D. Curras, ``CPU and RAM Performance Assessment for Different Marker Types in Augmented Reality Applications,'' in \emph{Proc. VISIGRAPP (GRAPP)}, 2021.
+\bibitem{p6} X. Yi and N. Anantrasirichai, ``A Comprehensive Study of Object Tracking in Low-Light Environments,'' \emph{Sensors}, vol. 24, no. 13, p. 4359, 2024.
+\bibitem{p7} A. V. Savchenko, ``Facial Expression and Attributes Recognition Based on Multi-Task Learning of Lightweight Neural Networks,'' in \emph{Proc. IEEE SISY}, 2021.
+\bibitem{p8} A. V. Savchenko, ``Video-Based Frame-Level Facial Analysis of Affective Behavior on Mobile Devices Using EfficientNets,'' in \emph{CVPR Workshops}, 2022.
+\bibitem{p9} K. Wang, X. Peng, J. Yang, D. Meng, and Y. Qiao, ``Region Attention Networks for Pose and Occlusion Robust Facial Expression Recognition,'' \emph{IEEE TIP}, vol. 29, pp. 4057--4069, 2020.
+\bibitem{p10} H. Ding, P. Zhou, and R. Chellappa, ``Occlusion-Adaptive Deep Network for Robust Facial Expression Recognition,'' in \emph{Proc. IJCB}, 2020.
+\bibitem{p11} Y. Kim and E. Mower Provost, ``Say Cheese vs. Smile: Reducing Speech-Related Variability for Facial Emotion Recognition,'' in \emph{Proc. ACM Multimedia}, 2014.
+\bibitem{p12} S. Attrah, ``Emotion Estimation from Video Footage with LSTM,'' arXiv:2501.13432, 2025.
+\bibitem{p13} D. Mach\'a\v{c}ek, R. Dabre, and O. Bojar, ``Turning Whisper into Real-Time Transcription System,'' in \emph{Proc. IJCNLP-AACL System Demonstrations}, 2023.
+\bibitem{p14} T. Javed et al., ``Svarah: Evaluating English ASR Systems on Indian Accents,'' in \emph{Proc. Interspeech}, 2023.
+\bibitem{p15} D. Demszky, D. Movshovitz-Attias, J. Ko, A. Cowen, G. Nemade, and S. Ravi, ``GoEmotions: A Dataset of Fine-Grained Emotions,'' in \emph{Proc. ACL}, 2020.
+\bibitem{p16} S. Castro, D. Hazarika, V. P\'erez-Rosas, R. Zimmermann, R. Mihalcea, and S. Poria, ``Towards Multimodal Sarcasm Detection (An Obviously Perfect Paper),'' in \emph{Proc. ACL}, 2019.
+\bibitem{p17} J. Wagner et al., ``Dawn of the Transformer Era in Speech Emotion Recognition: Closing the Valence Gap,'' \emph{IEEE TPAMI}, vol. 45, no. 9, pp. 10745--10759, 2023.
+\bibitem{p18} S. Poria, D. Hazarika, N. Majumder, G. Naik, E. Cambria, and R. Mihalcea, ``MELD: A Multimodal Multi-Party Dataset for Emotion Recognition in Conversations,'' in \emph{Proc. ACL}, 2019.
+\bibitem{p19} J. Zhao, R. Li, and Q. Jin, ``Missing Modality Imagination Network for Emotion Recognition with Uncertain Missing Modalities,'' in \emph{Proc. ACL-IJCNLP}, 2021.
+\bibitem{p20} Q. Zhang et al., ``Provable Dynamic Fusion for Low-Quality Multimodal Data,'' in \emph{Proc. ICML}, 2023.
+\bibitem{p21} X. Zhang, J. Yoon, M. Bansal, and H. Yao, ``Multimodal Representation Learning by Alternating Unimodal Adaptation,'' arXiv:2311.10707, 2023.
+\bibitem{p22} K. Chhatre, R. Guarese, A. Matviienko, and C. Peters, ``Evaluation of Generative Models for Emotional 3D Animation Generation in VR,'' \emph{Frontiers in Computer Science}, vol. 7, 2025.
+\bibitem{p23} T. Ortmann, Q. Wang, and L. Putzar, ``EmojiHeroVR: A Study on Facial Expression Recognition under Partial Occlusion from Head-Mounted Displays,'' in \emph{Proc. ACII}, 2024.
+\end{thebibliography}
+
+\end{document}

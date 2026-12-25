@@ -1,6 +1,6 @@
 # STATUS — AffectAR (Metaverse Affect)
 
-**Last updated:** 2026-12-25 ~13:25 IST
+**Last updated:** 2026-12-25 (paper compiled in Codespace)
 
 ## Goal
 Lightweight, local-first, real-time multimodal affect for WebAR/Metaverse:
@@ -32,12 +32,15 @@ Lightweight, local-first, real-time multimodal affect for WebAR/Metaverse:
 - Exported browser weights in `web/assets/`: face_full_base.js, face_full.js, face_safe.js, text_goemotions.js, prosody.js, blendshape_names.json.
 - Demo fixtures: `artifacts/meld_demo.npz`, `mustard_demo.npz`, `tracking_demo.npz`, `prosody_meld.json`, `text_goemotions_browser4k.joblib`.
 
+## Paper
+- `paper/main.tex` written (IEEEtran conference style, 23-paper limitation/gap table, real measured results, negative/partial results marked, multilingual Hex/SraVaani/Cohere routing + privacy/ethics sections, tracking figures included).
+- Compiled in Codespace `shiny-halibut-975qg6666j5q3p7xx` with Tectonic to `paper/AffectAR_IEEE.pdf` (copied back to local).
+
 ## Next (in order)
 1. Browser app (`web/index.html`, `styles.css`, `app.js`, `audio_features.js`) + vendor MediaPipe + model; test via Playwright replay mode; screenshots.
 2. README, tests for `affectar`, license, update requirements (joblib maybe).
 3. Colab notebook (runs from committed artifacts/demo npz; test execute).
-4. Paper LaTeX (23-paper limitations table, methods, real results, honest negative results, multilingual SraVaani/Cohere, privacy, limitations) → PDF via Tectonic locally or LaTeX in Codespace; figures.
-5. Push all to GitHub; verify repo/preview; stop Codespace; report resource usage.
+4. Push all to GitHub; verify repo/preview; stop Codespace; report resource usage.
 
 ## Notes / gotchas
 - Remote shell helper mangles nested quotes/pipes; upload scripts instead.

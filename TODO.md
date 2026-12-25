@@ -11,5 +11,5 @@
 - [ ] Browser demo (live camera + replay + Baseline/Proposed + dashboard + Hex router integration) + Playwright test
 - [ ] README, LICENSE, unit tests for affectar, requirements cleanup
 - [ ] Colab notebook (execute to verify)
-- [ ] Paper LaTeX → PDF (23-paper limitations table, results, honest limitations, multilingual/privacy)
-- [ ] Git commit/push checkpoints; verify GitHub; stop Codespace; report OpenCode + Codespace usage
+- [x] Paper LaTeX + PDF (`paper/main.tex` -> `paper/AffectAR_IEEE.pdf`, compiled in Codespace with Tectonic; 23-paper limitations table, results, honest limitations, multilingual/privacy)
+- [ ] Final git push verification; stop Codespace; report OpenCode + Codespace usage
