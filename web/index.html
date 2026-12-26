@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AffectAR · Live Emotion Inference</title>
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <header class="topbar simple-top">
@@ -42,6 +42,18 @@
       </div>
       <div class="stage-wrap avatar-wrap" id="avatar-wrap" style="display:none">
         <canvas id="avatar-canvas" aria-label="Emotion avatar"></canvas>
+        <div class="avatar-caption" id="avatar-caption">
+          <span id="avatar-cap-emoji">😐</span>
+          <span id="avatar-cap-label">neutral</span>
+        </div>
+        <div class="avatar-top-right">
+          <div class="avatar-picker" id="avatar-picker" role="group" aria-label="Choose avatar">
+            <button type="button" class="avatar-nav" id="avatar-prev" aria-label="Previous avatar" title="Previous avatar">&#8249;</button>
+            <select id="avatar-select" class="avatar-select" aria-label="Choose avatar" title="Switch premade avatar"></select>
+            <button type="button" class="avatar-nav" id="avatar-next" aria-label="Next avatar" title="Next avatar">&#8250;</button>
+          </div>
+          <div class="avatar-credit" id="avatar-credit">TalkingHead · ARKit</div>
+        </div>
         <div class="avatar-loading" id="avatar-loading">Loading avatar...</div>
       </div>
       <div class="controls simple-controls">
@@ -74,7 +86,7 @@
         <div id="prob-bars" class="prob-bars"></div>
       </div>
 
-      <div class="model-note" id="model-note">Face: HSEmotion B2 ONNX · Voice: wav2vec2 SER (fp16) ONNX · Fusion: confidence-weighted</div>
+      <div class="model-note" id="model-note">Face: BEiT-Large (GPU; ONNX fallback) · Voice: wav2vec2 SER (fp16) ONNX · Fusion: confidence-weighted</div>
 
       <!-- hidden compat elements -->
       <div style="display:none">
@@ -103,13 +115,77 @@
   }
   </script>
   <script type="module">
-    import { initAvatar } from './avatar.js';
+    import { initAvatar } from './avatar.js?v=6';
     const canvas = document.getElementById('avatar-canvas');
     const loading = document.getElementById('avatar-loading');
+    const select = document.getElementById('avatar-select');
+    const prevBtn = document.getElementById('avatar-prev');
+    const nextBtn = document.getElementById('avatar-next');
+    const credit = document.getElementById('avatar-credit');
+
+    function syncPicker() {
+      if (!window.__avatar) return;
+      const cur = window.__avatar.getAvatar();
+      if (select) select.value = cur.id;
+      if (credit) credit.textContent = cur.credit || '';
+    }
+
     try {
-      window.__avatar = await initAvatar(canvas);
+      const initial = new URLSearchParams(location.search).get('avatar') || undefined;
+      window.__avatar = await initAvatar(canvas, { avatar: initial });
       if (loading) loading.style.display = 'none';
+      if (select) {
+        select.innerHTML = window.__avatar.avatars.map((a) =>
+          `<option value="${a.id}">${a.label}</option>`).join('');
+      }
+      syncPicker();
       window.__avatarReady = true;
+      window.dispatchEvent(new Event('avatar-ready'));
+
+      let switching = false;
+      async function switchAvatar(target) {
+        if (!window.__avatar || switching) return;
+        const list = window.__avatar.avatars;
+        let idx = typeof target === 'number' ? target : list.findIndex((a) => a.id === target);
+        if (idx < 0) idx = 0;
+        idx = ((idx % list.length) + list.length) % list.length;
+        if (idx === window.__avatar.getAvatarIndex()) { syncPicker(); return; }
+
+        switching = true;
+        const controls = [select, prevBtn, nextBtn];
+        controls.forEach((el) => { if (el) el.disabled = true; });
+        if (loading) {
+          loading.textContent = 'Loading ' + list[idx].label + '...';
+          loading.style.display = 'flex';
+        }
+        let failed = false;
+        try {
+          await window.__avatar.setAvatar(idx);
+          syncPicker();
+          try {
+            const u = new URL(location.href);
+            u.searchParams.set('avatar', window.__avatar.getAvatar().id);
+            history.replaceState(null, '', u);
+          } catch (e) { /* ignore */ }
+        } catch (e) {
+          failed = true;
+          console.error('Avatar switch failed', e);
+          if (loading) loading.textContent = 'Could not load ' + list[idx].label;
+          syncPicker();
+        } finally {
+          switching = false;
+          controls.forEach((el) => { if (el) el.disabled = false; });
+          if (failed) {
+            setTimeout(() => { if (loading) loading.style.display = 'none'; }, 1600);
+          } else if (loading) {
+            loading.style.display = 'none';
+          }
+        }
+      }
+
+      if (select) select.addEventListener('change', () => switchAvatar(select.value));
+      if (prevBtn) prevBtn.addEventListener('click', () => switchAvatar(window.__avatar.getAvatarIndex() - 1));
+      if (nextBtn) nextBtn.addEventListener('click', () => switchAvatar(window.__avatar.getAvatarIndex() + 1));
     } catch (e) {
       console.error('Avatar load failed', e);
       if (loading) loading.textContent = 'Avatar failed to load (check internet for Three.js CDN).';
@@ -121,6 +197,6 @@
   <script src="./assets/text_goemotions.js"></script>
   <script src="./assets/prosody.js"></script>
   <script src="./audio_features.js"></script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

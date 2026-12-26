@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -15,8 +16,63 @@ from .hex_client import HexBackend
 from .schemas import ModeState, ModeUpdate, TranscribeResponse
 from .service import SpeechService
 
-# Optional v2 face emotion model (one model). Loaded lazily.
-_FACE = {"sess": None, "labels": None}
+# Face emotion model (one model). Loaded lazily.
+# Preferred: BEiT-Large (Tanneru/Facial-Emotion-Detection-FER-RAFDB-AffectNet-BEIT-Large)
+# running on CUDA when available. Fallback: HSEmotion enet_b2_8 ONNX on CPU.
+_FACE = {"backend": None, "sess": None, "labels": None}
+_FACE_LOCK = threading.Lock()
+_FACE_LABELS7 = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
+_FACE_LABELS8 = ["anger", "contempt", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
+
+
+def _load_face_backend() -> bool:
+    """Load the face emotion model once: BEiT-Large (GPU if possible), else ONNX fallback."""
+    if _FACE["backend"] is not None:
+        return True
+    with _FACE_LOCK:
+        if _FACE["backend"] is not None:
+            return True
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent / "models"
+
+        # 1) BEiT-Large via transformers + PyTorch (CUDA if available)
+        beit_dir = root / "hf_beit_large"
+        if (beit_dir / "model.safetensors").exists() or (beit_dir / "pytorch_model.bin").exists():
+            try:
+                import torch
+                from transformers import BeitForImageClassification
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+                model = BeitForImageClassification.from_pretrained(str(beit_dir))
+                model.eval()
+                if device == "cuda":
+                    model = model.to(device).half()
+                _FACE["torch"] = torch
+                _FACE["beit_model"] = model
+                _FACE["beit_device"] = device
+                _FACE["beit_dtype"] = torch.float16 if device == "cuda" else torch.float32
+                _FACE["model_name"] = "BEiT-Large (AffectNet+RAF-DB+FER-2013) [" + device + "]"
+                _FACE["backend"] = "beit"
+                return True
+            except Exception as e:
+                _FACE["beit_error"] = str(e)
+
+        # 2) Existing HSEmotion enet_b2_8 ONNX fallback (CPU)
+        try:
+            import onnxruntime as ort
+            model_path = root / "enet_b2_8.onnx"
+            if not model_path.exists():
+                model_path = root / "enet_b0_8_best_vgaf.onnx"
+            if model_path.exists():
+                _FACE["sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+                _FACE["model_name"] = model_path.name + " (HSEmotion/EmotiEffLib)"
+                _FACE["labels8"] = _FACE_LABELS8
+                _FACE["backend"] = "onnx"
+                return True
+        except Exception as e:
+            _FACE["onnx_error"] = str(e)
+
+        _FACE["load_error"] = _FACE.get("beit_error") or _FACE.get("onnx_error") or "model files not found"
+        return False
 
 
 def create_app(settings: Settings | None = None, *, hex_client: HexBackend | None = None) -> FastAPI:
@@ -105,32 +161,51 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
     def predict_face(
         file: UploadFile = File(..., description="Face image (jpg/png). Cropped face or full frame."),
     ) -> dict[str, Any]:
-        """v3: ONE pretrained face emotion model (HSEmotion/EmotiEffLib enet_b2_8 ONNX)."""
+        """ONE face emotion model: BEiT-Large (CUDA GPU when available), else enet_b2_8 ONNX."""
         import io
         try:
             import numpy as np
             from PIL import Image
-            import onnxruntime as ort
         except Exception as e:
             return {"ok": False, "error": f"missing dependency: {e}"}
 
-        if _FACE["sess"] is None:
-            from pathlib import Path
-            # prefer v3 model, fallback to v2
-            root = Path(__file__).resolve().parent.parent / "models"
-            model_path = root / "enet_b2_8.onnx"
-            if not model_path.exists():
-                model_path = root / "enet_b0_8_best_vgaf.onnx"
-            if not model_path.exists():
-                return {"ok": False, "error": f"model not found in {root}"}
-            _FACE["sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
-            _FACE["model_name"] = model_path.name
-            _FACE["labels8"] = ["anger", "contempt", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
+        if _FACE["backend"] is None:
+            if not _load_face_backend():
+                return {"ok": False, "error": f"face model not available: {_FACE.get('load_error')}"}
 
         try:
             raw = file.file.read()
         finally:
             file.file.close()
+        try:
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+        except Exception as e:
+            return {"ok": False, "error": f"bad image: {e}"}
+
+        if _FACE["backend"] == "beit":
+            try:
+                torch = _FACE["torch"]
+                arr = np.asarray(img.resize((224, 224)), dtype=np.float32) / 255.0
+                arr = (arr - 0.5) / 0.5
+                x = torch.from_numpy(np.ascontiguousarray(arr.transpose(2, 0, 1))[None, ...])
+                x = x.to(device=_FACE["beit_device"], dtype=_FACE["beit_dtype"])
+                with torch.inference_mode():
+                    logits = _FACE["beit_model"](pixel_values=x).logits[0]
+                probs7 = torch.softmax(logits.float(), dim=-1).cpu().tolist()
+                top = int(np.argmax(probs7))
+                return {
+                    "ok": True,
+                    "model": _FACE["model_name"],
+                    "device": _FACE["beit_device"],
+                    "labels": _FACE_LABELS7,
+                    "probs": probs7,
+                    "top": _FACE_LABELS7[top],
+                    "confidence": float(probs7[top]),
+                }
+            except Exception as e:
+                return {"ok": False, "error": f"beit inference failed: {e}"}
+
+        # ONNX fallback (HSEmotion enet_b2_8): 8-class output -> drop contempt -> 7 classes
         try:
             size = 224
             try:
@@ -139,34 +214,33 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
                     size = int(shp[2])
             except Exception:
                 size = 224
-            img = Image.open(io.BytesIO(raw)).convert("RGB").resize((size, size))
+            img = img.resize((size, size))
+            x = np.asarray(img).astype(np.float32) / 255.0
+            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+            std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+            x = (x - mean) / std
+            x = np.transpose(x, (2, 0, 1))[None, ...]
+            sess = _FACE["sess"]
+            inp = sess.get_inputs()[0].name
+            logits = sess.run(None, {inp: x})[0][0]
+            ex = np.exp(logits - np.max(logits))
+            probs8 = (ex / ex.sum()).tolist()
+            p8 = dict(zip(_FACE["labels8"], probs8))
+            raw7 = np.array([p8[k] for k in _FACE_LABELS7], dtype=np.float32)
+            ssum = float(raw7.sum()) or 1.0
+            probs7 = (raw7 / ssum).tolist()
+            top = int(np.argmax(raw7))
+            return {
+                "ok": True,
+                "model": _FACE["model_name"],
+                "device": "cpu",
+                "labels": _FACE_LABELS7,
+                "probs": probs7,
+                "top": _FACE_LABELS7[top],
+                "confidence": float(probs7[top]),
+            }
         except Exception as e:
-            return {"ok": False, "error": f"bad image: {e}"}
-
-        x = np.asarray(img).astype(np.float32) / 255.0
-        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-        x = (x - mean) / std
-        x = np.transpose(x, (2, 0, 1))[None, ...]
-        sess = _FACE["sess"]
-        inp = sess.get_inputs()[0].name
-        logits = sess.run(None, {inp: x})[0][0]
-        ex = np.exp(logits - np.max(logits))
-        probs8 = (ex / ex.sum()).tolist()
-        p8 = dict(zip(_FACE["labels8"], probs8))
-        labels7 = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
-        raw7 = np.array([p8[k] for k in labels7], dtype=np.float32)
-        ssum = float(raw7.sum()) or 1.0
-        probs7 = (raw7 / ssum).tolist()
-        top = int(np.argmax(raw7))
-        return {
-            "ok": True,
-            "model": _FACE.get("model_name", "enet_b2_8.onnx") + " (HSEmotion/EmotiEffLib)",
-            "labels": labels7,
-            "probs": probs7,
-            "top": labels7[top],
-            "confidence": float(probs7[top]),
-        }
+            return {"ok": False, "error": f"onnx inference failed: {e}"}
 
     @app.post("/api/predict_voice")
     def predict_voice(

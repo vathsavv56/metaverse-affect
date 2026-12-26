@@ -127,7 +127,8 @@ function scheduleVoicePredict() {
   S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 2000);
 }
 
-// v2: ONE pretrained face model via local backend (EmotiEffLib/HSEmotion enet_b0_8 ONNX)
+// Face emotion model via local backend: BEiT-Large on GPU (falls back to HSEmotion enet_b2_8 ONNX).
+// Sends a cropped face (from MediaPipe landmarks) so the classifier sees the face like its training data.
 async function predictFaceBackend() {
   if (!S.cameraOn || !S.video || S.video.readyState < 2) return null;
   const base = (el.routerUrl?.value || "http://127.0.0.1:8790").replace(/\/+$/, "");
@@ -137,14 +138,25 @@ async function predictFaceBackend() {
   S._lastFaceReqTs = now;
   S._faceReqBusy = true;
   try {
-    const w = 320, h = 240;
-    if (!S._faceCanvas) { S._faceCanvas = document.createElement('canvas'); S._faceCanvas.width = w; S._faceCanvas.height = h; }
+    const out = 288;
+    if (!S._faceCanvas) { S._faceCanvas = document.createElement('canvas'); }
+    S._faceCanvas.width = out; S._faceCanvas.height = out;
     const ctx = S._faceCanvas.getContext('2d');
-    ctx.drawImage(S.video, 0, 0, w, h);
-    const blob = await new Promise(res => S._faceCanvas.toBlob(res, 'image/jpeg', 0.75));
+    const vw = S.video.videoWidth || 640, vh = S.video.videoHeight || 480;
+    const box = S.faceBox;
+    if (box && box.w > 0.02 && box.h > 0.02) {
+      const cx = (box.x + box.w / 2) * vw, cy = (box.y + box.h / 2) * vh;
+      const side = clamp(Math.max(box.w * vw, box.h * vh) * 1.35, 64, Math.min(vw, vh));
+      const sx = clamp(cx - side / 2, 0, Math.max(0, vw - side));
+      const sy = clamp(cy - side / 2, 0, Math.max(0, vh - side));
+      ctx.drawImage(S.video, sx, sy, side, side, 0, 0, out, out);
+    } else {
+      ctx.drawImage(S.video, 0, 0, out, out);
+    }
+    const blob = await new Promise(res => S._faceCanvas.toBlob(res, 'image/jpeg', 0.9));
     if (!blob) return null;
     const fd = new FormData();
-    fd.append('file', blob, 'frame.jpg');
+    fd.append('file', blob, 'face.jpg');
     const r = await fetch(base + '/api/predict_face', { method: 'POST', body: fd });
     const j = await r.json();
     if (j && j.ok && Array.isArray(j.probs)) { S._lastFaceBackend = j; S._faceBackendOk = true; return j; }
@@ -295,6 +307,7 @@ const el = {
   textInput: $("text-input"), btnText: $("btn-text"), textInfo: $("text-info"),
   routerUrl: $("router-url"), btnHealth: $("btn-health"), routerMode: $("router-mode"), routerLang: $("router-lang"), routerStatus: $("router-status"),
   autoTranscribe: $("auto-transcribe"),
+  avatarCapEmoji: $("avatar-cap-emoji"), avatarCapLabel: $("avatar-cap-label"),
 };
 const ctx = el.canvas.getContext("2d");
 
@@ -346,6 +359,18 @@ function setViewMode(mode) {
     window.__avatar.setVisible(!cam);
     if (!cam) window.__avatar.resize();
   }
+  if (!cam) updateAvatarCaption(S.displayedLabel || "neutral");
+  try {
+    const u = new URL(location.href);
+    if (cam) u.searchParams.delete("view"); else u.searchParams.set("view", "avatar");
+    history.replaceState(null, "", u);
+  } catch (e) { /* ignore */ }
+}
+
+function updateAvatarCaption(label) {
+  const name = label || "neutral";
+  if (el.avatarCapEmoji) el.avatarCapEmoji.textContent = EMOJI[name] || "\uD83D\uDE42";
+  if (el.avatarCapLabel) el.avatarCapLabel.textContent = name;
 }
 function pushEmotionToAvatar(label) {
   try {
@@ -353,6 +378,7 @@ function pushEmotionToAvatar(label) {
       window.__avatar.setEmotion(label);
     }
   } catch (e) { /* ignore */ }
+  updateAvatarCaption(label);
 }
 function updateUI() {
   const hasSignal = S.cameraOn || S.micOn || S.textQuality > 0.05;
@@ -542,11 +568,18 @@ function renderLiveFrame() {
       const bs = res.faceBlendshapes && res.faceBlendshapes[0] && res.faceBlendshapes[0].categories;
       if (bs) { poseVec = faceVector(bs); found = 1.0; }
       if (face && face.length) {
+        let minX = 1, minY = 1, maxX = 0, maxY = 0;
+        for (const p of face) {
+          const px = p.x ?? 0, py = p.y ?? 0;
+          if (px < minX) minX = px; if (px > maxX) maxX = px;
+          if (py < minY) minY = py; if (py > maxY) maxY = py;
+        }
+        S.faceBox = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
         const nose = face[1] || face[4] || face[0];
         anchor = { x: 1 - (nose.x ?? 0.5), y: nose.y ?? 0.5 };
         found = Math.max(found, 0.9);
-      }
-      if (!face) found = 0;
+      } else { S.faceBox = null; }
+      if (!face) { found = 0; S.faceBox = null; }
     } catch (e) { console.warn(e); }
   }
 
@@ -562,7 +595,7 @@ function renderLiveFrame() {
     S.faceModelName = 'no face';
   } else if (S._faceBackendOk && S._lastFaceBackend && Array.isArray(S._lastFaceBackend.probs)) {
     S.faceProbs = S._lastFaceBackend.probs;
-    S.faceModelName = 'HSEmotion enet_b2_8 (ONNX)';
+    S.faceModelName = S._lastFaceBackend.model || 'BEiT-Large';
   } else {
     const faceModel = speaking ? FACE_MODEL_SAFE : FACE_MODEL;
     const faceInput = speaking ? FACE_MODEL_SAFE.input_names.map((n) => poseVec[BLENDSHAPE_NAMES.indexOf(n)] || 0) : poseVec;
@@ -572,8 +605,8 @@ function renderLiveFrame() {
   // Fold model confidence into face quality so uncertain face frames don't dominate.
   const faceConf = confidenceOf(S.faceProbs);
   S.faceQuality = clamp(S.faceQuality * (0.45 + 0.55 * faceConf), 0, 1);
-  // trigger async backend update (rate-limited inside)
-  predictFaceBackend().then((j) => { if (j && j.ok) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
+  // trigger async backend update (rate-limited inside); skip when no face in frame
+  if (found >= 0.2) predictFaceBackend().then((j) => { if (j && j.ok) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
 
   // voice tone decay when not speaking (faster after pause to avoid stale voice steering)
   if (!speaking) {
@@ -954,8 +987,18 @@ if (el.textInput) el.textInput.addEventListener("keydown", (e) => { if (e.key ==
 if (el.btnHealth) el.btnHealth.addEventListener("click", checkRouter);
 
 renderProbBars(zeroVec(EMOTIONS.length), false);
+window.addEventListener("avatar-ready", () => {
+  try {
+    if (window.__avatar) {
+      window.__avatar.setEmotion(S.displayedLabel || "neutral");
+      if (_viewMode === 'avatar') { window.__avatar.setVisible(true); window.__avatar.resize(); }
+    }
+  } catch (e) { /* ignore */ }
+});
 drawIdle();
 if (el.autoTranscribe) S.autoTranscribeOn = !!el.autoTranscribe.checked;
+if (new URLSearchParams(location.search).get("view") === "avatar") setViewMode("avatar");
+else updateAvatarCaption(S.displayedLabel || "neutral");
 updateUI();
 console.log("AffectAR live ready");
 

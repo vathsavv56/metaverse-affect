@@ -1,7 +1,8 @@
-﻿v4.2 (final)
+﻿v5 (final)
 - v1: baseline
 - v2: better face model
 - v3: face+voice only (HSEmotion B2 + wav2vec2 SER), single Start
 - v3.1: wav2vec2 fp16 + longer audio window
 - v4.1: Kate 3D avatar + Camera/Avatar toggle + emotion-reactive face + voice stability + mic noise cleanup
 - v4.2: final fusion accuracy pass (confidence-weighted face+voice merge, adaptive smoothing, silence/no-face gating)
+- v5: BEiT-Large face emotion on CUDA GPU (fp16) + MediaPipe face crop + ONNX fallback; 5 TalkingHead premade avatars with in-page switcher; paper v5
