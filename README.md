@@ -1,14 +1,14 @@
-﻿# AffectAR - Real-time Multimodal Affect (v5)
+﻿# AffectAR - Real-time Multimodal Affect (v6)
 
 Local-first, real-time affect demo for WebAR/Metaverse-style use.  
 **Camera + voice only** (no cloud emotion inference). Shows a predicted emotion label/confidence and drives a premade 3D avatar on a local GPU.
 
 > Research/demo only - predicts expressed affect from observable signals, not inner feelings or diagnoses.
 
-## Current demo (v5, final)
+## Current demo (v6)
 - **Live camera + mic** (one Start/Stop button). No replay mode.
 - **Face emotion (v5):** [BEiT-Large](https://huggingface.co/Tanneru/Facial-Emotion-Detection-FER-RAFDB-AffectNet-BEIT-Large) (303 M params, 7 classes, Apache-2.0) in `/api/predict_face`, fp16 on CUDA via `torch 2.11.0+cu128`. The browser crops the detected face with MediaPipe landmark bounds (square, 1.35x margin, 288x288 JPEG) before sending. Automatic fallback to HSEmotion `enet_b2_8.onnx` on CPU when CUDA/model files are unavailable. Measured on RTX 2050: ~34 ms/image inference, ~41 ms warm endpoint, ~1.27 GB VRAM.
-- **Voice emotion:** `wav2vec2` speech-emotion ONNX (fp16, 7 classes). Runs only when speech is detected.
+- **Voice emotion (v6):** audEERING `wav2vec2-large-robust-12-ft-emotion-msp-dim` (165M, MSP-Podcast V/A/D regression) in torch fp16 on CUDA + fixed Gaussian V/A/D-prototype formula -> 7-class probs. Measured on an unseen-IEMOCAP probe (120 clips): restricted-4 accuracy 0.675 vs 0.475 for the previous wav2vec2-base ONNX, ~46 ms/clip, 0.48 GB VRAM. Fallbacks: tiantiaf WavLM-large categorical, then wav2vec2 ONNX. Runs only when speech is detected.
 - **Fusion:** confidence-weighted face+voice merge (quality x entropy+margin confidence), log-prob agreement blending, disagreement down-weighting, adaptive EMA/hysteresis, silence/no-face gating.
 - **Avatar (v5):** 5 premade single-file TalkingHead GLBs with ARKit blendshapes - Avaturn, Avatar SDK, Ready Player Me Brunette, MPFB (MakeHuman), VRoid - selectable with the top-right dropdown / arrows or `?avatar=<id>`; expression follows detected emotion. Open `?view=avatar` to start in Avatar view. Licences: Avaturn / Avatar SDK non-commercial, RPM CC BY-NC 4.0, MPFB CC0, VRoid anime-style.
 - **Stability:** mic noise suppression/echo cancellation/auto gain + high-pass/compressor; silence gating.
@@ -21,10 +21,12 @@ python start_demo.py
 # router: http://127.0.0.1:8790
 ```
 
-Requirements: Python deps (`onnxruntime`, `fastapi`, `uvicorn`, `python-multipart`, `numpy`, etc.), MediaPipe WASM/model assets in `web/`, and local model files in `models/` (gitignored):
-- `models/wav2vec2_emotion_fp16.onnx` (voice)
+Requirements: Python deps (`onnxruntime`, `transformers`, `safetensors`, `fastapi`, `uvicorn`, `python-multipart`, `numpy`, etc.; see `requirements.txt`), MediaPipe WASM/model assets in `web/`, and local model files in `models/` (gitignored):
+- `models/audeering-wav2vec2-large-robust-12-msp-dim/` (primary voice, v6)
+- `models/tiantiaf-wavlm-large-categorical-emotion/` (voice fallback 1)
+- `models/wav2vec2_emotion_fp16.onnx` (voice fallback 2)
 - `models/enet_b2_8.onnx` (face fallback)
-- `models/hf_beit_large/` (`model.safetensors`, `config.json`, `preprocessor_config.json`) plus CUDA build of `torch` and `transformers` for the GPU face model. Without these the demo falls back to `enet_b2_8.onnx` on CPU.
+- `models/hf_beit_large/` (`model.safetensors`, `config.json`, `preprocessor_config.json`) plus CUDA build of `torch` and `transformers` for the GPU face/voice models (RTX 2050 selected by name). Without these the demo falls back to ONNX models on CPU.
 
 ## Repo layout
 - `web/` - browser demo (camera/mic UI, 5-avatar switcher, fusion/display logic)
@@ -32,7 +34,7 @@ Requirements: Python deps (`onnxruntime`, `fastapi`, `uvicorn`, `python-multipar
 - `affectar/` - small Python package (models/filters/fusion/metrics utilities)
 - `experiments/` - measurement scripts (incl. `eval_face_biet_large.py`)
 - `results/` - measured JSON outputs
-- `paper/` - IEEE LaTeX + compiled PDFs (latest: `AffectAR_IEEE.pdf` = v5)
+- `paper/` - IEEE LaTeX + compiled PDFs (latest compiled PDF: `AffectAR_IEEE.pdf` = v5; `main.tex` updated to v6, v6 PDF compile pending)
 - `reports/` - version reports (v1-v5) and `gpu_face_model_analysis.md`
 
 ## Measured results (honest)

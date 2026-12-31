@@ -155,7 +155,7 @@ def _load_audEERING_voice() -> bool:
             return False
 
 
-# Voice emotion (v7 candidate, primary): tiantiaf/wavlm-large-categorical-emotion
+# Voice emotion (fallback 1): tiantiaf/wavlm-large-categorical-emotion
 # (WavLM-large fine-tuned on MSP-Podcast with the Interspeech-2025 SAILER recipe;
 # 9 classes incl. contempt/other, dropped+renormalised to the 7 app classes).
 _TIANTIAF_MAP9TO7 = [0, 2, 3, 4, 5, 6, 7]  # Anger, Disgust, Fear, Happiness, Neutral, Sadness, Surprise

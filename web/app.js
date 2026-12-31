@@ -58,12 +58,17 @@ function faceCoverageScore(box, landmarks) {
   if (!box || !(box.w > 0) || !(box.h > 0)) return 0;
   const area = box.w * box.h;
   const sizeF = clamp(area / 0.03, 0, 1); // mesh spanning <3% of frame is too small to trust
-  const edge = (box.x < 0.01 || box.y < 0.01 || box.x + box.w > 0.99 || box.y + box.h > 0.99) ? 0.45 : 1;
+  const edge = (box.x < 0.01 || box.y < 0.01 || box.x + box.w > 0.99 || box.y + box.h > 0.99) ? 0.30 : 1;
   let visFrac = 1;
   if (Array.isArray(landmarks) && landmarks.length) {
-    let vis = 0, visN = 0;
-    for (const p of landmarks) { if (p.visibility !== undefined) { visN++; if (p.visibility > 0.5) vis++; } }
-    if (visN) visFrac = vis / visN;
+    let vis = 0, visN = 0, maxVis = 0;
+    for (const p of landmarks) {
+      const v = p.visibility;
+      if (v !== undefined) { visN++; if (v > maxVis) maxVis = v; if (v > 0.5) vis++; }
+    }
+    // MediaPipe's decoder defaults visibility to 0 when the proto field is absent
+    // (face mesh does not populate it): all-zero means "not reported", not occluded.
+    if (visN && maxVis > 0.001) visFrac = vis / visN;
   }
   return clamp(Math.min(sizeF, visFrac) * edge, 0, 1);
 }
@@ -110,9 +115,10 @@ async function predictVoiceBackend() {
     const merged = new Float32Array(len);
     let off = 0; for (const c of chunks) { merged.set(c, off); off += c.length; }
     const sr = (S.audioCtx && S.audioCtx.sampleRate) || 48000;
-    // quick rms check
-    let sum = 0; for (let i=0;i<merged.length;i++) sum += merged[i]*merged[i];
-    const rms = Math.sqrt(sum / Math.max(merged.length,1));
+    // quick rms check over the most recent ~1s (not the whole 5s window)
+    const recentStart = Math.max(0, merged.length - sr);
+    let sum = 0; for (let i=recentStart;i<merged.length;i++) sum += merged[i]*merged[i];
+    const rms = Math.sqrt(sum / Math.max(merged.length - recentStart, 1));
     // only predict when there is actual voice activity (prevents random flips on silence)
     const speakingNow = (S.vadSmooth || 0) > 0.12;
     const recentlySpoke = (performance.now()/1000 - (S.lastSpeechTs || -999)) < 1.5;
@@ -136,8 +142,16 @@ async function predictVoiceBackend() {
       S.voiceQuality = clamp(0.20 + 0.55 * conf + 0.15 * speech + 0.10 * loud, 0, 0.98);
       return j;
     }
+    // backend error/no result: decay stale voice instead of holding it while speaking
+    S.voiceQuality = Math.max(0, S.voiceQuality * 0.7);
+    if (S.voiceQuality < 0.15) S.voiceProbs = uniform();
     return null;
-  } catch (e) { S._voiceBackendOk = false; return null; }
+  } catch (e) {
+    S._voiceBackendOk = false;
+    S.voiceQuality = Math.max(0, S.voiceQuality * 0.7);
+    if (S.voiceQuality < 0.15) S.voiceProbs = uniform();
+    return null;
+  }
   finally { S._voiceReqBusy = false; }
 }
 function scheduleVoicePredict() {
@@ -300,7 +314,7 @@ function fuse(channels) {
 
   // Final calibration: keep some softness to avoid overconfident wrong jumps.
   const finalConf = confidenceOf(probs);
-  const temp = finalConf > 0.55 ? 0.90 : 1.0;
+  const temp = finalConf > 0.55 ? 1.10 : 1.0; // >1 softens, per the calibration intent above
   const out = softmax(probs.map(p=>Math.log(Math.max(p,1e-9))), temp);
   return { probs: out, active: scored };
 }
@@ -347,11 +361,13 @@ const S = {
 
 function resetState() {
   S.faceProbs = uniform(); S.faceQuality = 0;
-  S.voiceProbs = uniform(); S.voiceQuality = 0;
+  S._faceGen = (S._faceGen || 0) + 1; S._lastFaceBackend = null; S._faceBackendOk = false;
+  if (!S.micOn) { S.voiceProbs = uniform(); S.voiceQuality = 0; }
   S.textProbs = uniform(); S.textQuality = 0; S.textAt = -999; S.textSnippet = "";
   S.fusedProbs = uniform(); S.displayedLabel = "neutral"; S.emaProbs = null;
   S.hysteresis.reset(); S.anchorX.reset(); S.anchorY.reset();
-  S.lastFrameTs = 0; S.lastVideoTime = -1; S.fps = 0; S.vadLevel = 0; S.vadSmooth = 0;
+  S.lastFrameTs = 0; S.lastVideoTime = -1; S.fps = 0; S.vadLevel = 0;
+  if (!S.micOn) S.vadSmooth = 0;
 }
 
 function setStatus(node, msg, kind = "") { node.className = "status-box" + (kind ? " " + kind : ""); node.textContent = msg; }
@@ -403,10 +419,12 @@ function updateUI() {
   const shown = S.emaProbs || S.fusedProbs;
   const top = argmax(shown);
   const conf = shown[top];
+  // Uniform probs (all channels inactive) carry no signal: show neutral, not tie-broken "anger".
+  const uniformSignal = conf <= 1 / EMOTIONS.length + 0.01;
   const label = S.displayedLabel || EMOTIONS[top];
   const mood = describeMood(shown);
-  pushEmotionToAvatar(label);
-  if (hasSignal) {
+  pushEmotionToAvatar((hasSignal && !uniformSignal) ? label : "neutral");
+  if (hasSignal && !uniformSignal) {
     el.emotionEmoji.textContent = mood.emoji;
     el.emotionLabel.textContent = mood.label;
     el.emotionSub.textContent = `base: ${label} (7 emotions)  confidence ${Math.round(conf * 100)}%  ${conf < 0.42 ? "uncertain" : "stable"}`;
@@ -546,6 +564,7 @@ function stopCamera() {
   S.running = false; S.cameraOn = false;
   // Camera off: hard-zero the face channel so no stale face emotion can leak into fusion.
   S.faceProbs = uniform(); S.faceQuality = 0; S.faceBox = null; S.faceCoverage = 0;
+  S._faceGen = (S._faceGen || 0) + 1; // invalidate any in-flight face backend result
   S._lastFaceBackend = null; S._faceBackendOk = false;
   if (S.stream) { for (const t of S.stream.getTracks()) t.stop(); S.stream = null; }
   el.video.srcObject = null;
@@ -558,17 +577,22 @@ function stopCamera() {
 // Fusion/display tick extracted from the camera loop so it keeps running
 // (voice-only) when the camera is off or no usable face is present.
 function fuseTick(now, speaking) {
+  // Time-based (dt-scaled) decay: fuseTick runs per animation frame, so a fixed
+  // per-call multiplier would be frame-rate dependent. Reference rate is 30 fps.
+  const fdt = S._lastFuseTs ? Math.min(0.5, Math.max(0.001, now - S._lastFuseTs)) : 1 / 60;
+  S._lastFuseTs = now;
+  const frames30 = fdt * 30;
   // voice tone decay when not speaking (faster after pause to avoid stale voice steering)
   if (!speaking) {
     const sinceSpeech = now - (S.lastSpeechTs || -999);
-    const decay = sinceSpeech > 1.2 ? 0.88 : 0.95;
-    S.voiceQuality = Math.max(0, S.voiceQuality * decay);
+    const decayBase = sinceSpeech > 1.2 ? 0.88 : 0.95;
+    S.voiceQuality = Math.max(0, S.voiceQuality * Math.pow(decayBase, frames30));
     if (S.voiceQuality < 0.06) { S.voiceQuality = 0; S.voiceProbs = uniform(); S._lastVoiceBackend = null; }
   }
 
   // text expiry
   const textAge = now - S.textAt;
-  if (S.textAt < 0 || textAge > 10) { S.textQuality = Math.max(0, S.textQuality * 0.96); if (S.textQuality < 0.02) S.textQuality = 0; }
+  if (S.textAt < 0 || textAge > 10) { S.textQuality = Math.max(0, S.textQuality * Math.pow(0.96, frames30)); if (S.textQuality < 0.02) S.textQuality = 0; }
   else { S.textQuality = clamp(1.0 - Math.max(0, textAge - 6) / 4, 0, 1) * 0.95; }
 
   // fuse (face channel contributes only when quality > 0.02; zeroed when camera off/covered)
@@ -603,19 +627,29 @@ function kickFrameLoop() {
 
 function processFrame() {
   S._frameLoopActive = true;
-  if (S.cameraOn && S.running) {
-    const v = el.video;
-    if (v.readyState >= 2 && v.currentTime !== S.lastVideoTime) {
-      S.lastVideoTime = v.currentTime;
-      renderLiveFrame();
+  let cont = false;
+  try {
+    if (S.cameraOn && S.running) {
+      cont = true;
+      const v = el.video;
+      if (v.readyState >= 2 && v.currentTime !== S.lastVideoTime) {
+        S.lastVideoTime = v.currentTime;
+        renderLiveFrame();
+      } else if (S.micOn) {
+        // Video frame stalled: keep fusion/display alive on voice + last face state.
+        fuseTick(performance.now() / 1000, S.vadSmooth > 0.22);
+        updateUI();
+      }
+    } else if (S.micOn) {
+      cont = true;
+      renderVoiceOnlyFrame();
     }
-  } else if (S.micOn) {
-    renderVoiceOnlyFrame();
-  } else {
-    S._frameLoopActive = false;
-    return;
+  } catch (e) {
+    console.warn(e);
+    cont = !!(S.cameraOn || S.micOn);
   }
-  requestAnimationFrame(processFrame);
+  if (cont) requestAnimationFrame(processFrame);
+  else S._frameLoopActive = false;
 }
 
 function renderLiveFrame() {
@@ -686,7 +720,10 @@ function renderLiveFrame() {
   const faceConf = confidenceOf(S.faceProbs);
   S.faceQuality = clamp(S.faceQuality * (0.45 + 0.55 * faceConf), 0, 1);
   // trigger async backend update (rate-limited inside); skip when no usable face in frame
-  if (faceUsable) predictFaceBackend().then((j) => { if (j && j.ok) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
+  if (faceUsable) {
+    const gen = S._faceGen || 0;
+    predictFaceBackend().then((j) => { if (j && j.ok && (S._faceGen || 0) === gen && S.cameraOn) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
+  }
 
   fuseTick(now, speaking);
 
@@ -742,6 +779,7 @@ async function startMic() {
       video: false
     });
     S.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (S.audioCtx.state === 'suspended') S.audioCtx.resume().catch(() => {});
     const src = S.audioCtx.createMediaStreamSource(S.micStream);
     // simple noise cleanup: high-pass removes low rumble, compressor smooths levels
     const highpass = S.audioCtx.createBiquadFilter();
@@ -781,7 +819,7 @@ async function startMic() {
     el.btnMic.textContent = "Stop mic";
     el.btnRecord.disabled = false;
     if (el.micStatus) el.micStatus.textContent = "Mic on";
-    if (el.statusLine) el.statusLine.textContent = "Running (camera + mic).";
+    if (el.statusLine) el.statusLine.textContent = S.cameraOn ? "Running (camera + mic)." : "Running (mic only).";
     pumpVad();
     scheduleVoicePredict();
     kickFrameLoop(); // ensure fusion/display tick runs even in mic-only mode
@@ -803,6 +841,7 @@ function stopMic() {
   if (S._proc) { try { S._proc.disconnect(); } catch {} S._proc = null; }
   if (S.audioCtx) { S.audioCtx.close().catch(() => {}); S.audioCtx = null; }
   S.analyser = null; S.vadLevel = 0; S.vadSmooth = 0; S.voiceQuality = 0; S._capturing = false;
+  S._rolling = []; // drop prior-session audio so a restart never predicts on stale speech
   el.btnMic.textContent = "Start mic";
   el.btnRecord.disabled = true;
   el.micStatus.textContent = "Mic off (voice tone not used)";
@@ -898,6 +937,7 @@ async function recordAndTranscribe(opts = {}) {
     if (!S.micOn) return;
   }
   if (S._capturing) return;
+  const recSr = S.audioCtx ? S.audioCtx.sampleRate : 48000; // capture rate before any mic stop during the 4 s wait
   S._capturing = true;
   S._rawChunks = [];
   if (!auto) { el.btnRecord.disabled = true; el.btnRecord.textContent = "Recording 4s..."; }
@@ -908,7 +948,7 @@ async function recordAndTranscribe(opts = {}) {
   S._rawChunks = [];
   if (!auto) { el.btnRecord.textContent = "Record 4s & transcribe"; el.btnRecord.disabled = false; }
   if (!chunks.length) { if (!auto) setStatus(el.textInfo, "No audio captured.", "warn"); return; }
-  const wav = encodeWav(chunks, S.audioCtx ? S.audioCtx.sampleRate : 48000);
+  const wav = encodeWav(chunks, recSr);
   await sendAudioToRouter(wav, "mic-recording.wav");
 }
 
@@ -1016,6 +1056,7 @@ async function startAll() {
 function stopAll() {
   try { stopMic(); } catch {}
   try { stopCamera(); } catch {}
+  try { resetState(); } catch {} // clear stale text/fused/display state (loop is stopping)
   if (el.btnStart) {
     el.btnStart.textContent = "Start";
     el.btnStart.classList.remove("is-active");
