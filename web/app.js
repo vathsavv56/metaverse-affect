@@ -351,6 +351,7 @@ const ctx = el.canvas.getContext("2d");
 /* state */
 const S = {
   cameraOn: false, micOn: false, modelLoading: false,
+  faceOnly: false, voiceOnly: false, runtimeConfigLoaded: false,
   faceLandmarker: null, stream: null, micStream: null, audioCtx: null, analyser: null,
   vadLevel: 0, vadSmooth: 0, lastSpeechTs: -999, lastVoiceInferTs: -999,
   faceProbs: uniform(), faceQuality: 0,
@@ -548,6 +549,7 @@ async function ensureFaceLandmarker() {
 }
 
 async function startCamera() {
+  if (S.voiceOnly) { setStatus(el.textInfo, "Voice-only mode is enabled in start_demo.py.", "warn"); return; }
   resetState();
   try {
     S.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 960 }, height: { ideal: 540 }, facingMode: "user" }, audio: false });
@@ -605,8 +607,8 @@ function fuseTick(now, speaking) {
 
   // fuse (face channel contributes only when quality > 0.02; zeroed when camera off/covered)
   const fused = fuse([
-    { name: "face", probs: S.faceProbs, quality: S.faceQuality },
-    { name: "voice", probs: S.voiceProbs, quality: S.voiceQuality },
+    { name: "face", probs: S.faceProbs, quality: S.voiceOnly ? 0 : S.faceQuality },
+    { name: "voice", probs: S.voiceProbs, quality: S.faceOnly ? 0 : S.voiceQuality },
     { name: "text", probs: S.textProbs, quality: S.textQuality },
   ]);
   S.fusedProbs = fused.probs;
@@ -623,7 +625,7 @@ function fuseTick(now, speaking) {
 function renderVoiceOnlyFrame() {
   const now = performance.now() / 1000;
   S.faceQuality = 0; S.faceProbs = uniform(); S.faceCoverage = 0;
-  const speaking = S.vadSmooth > 0.22;
+  const speaking = !S.faceOnly && S.vadSmooth > 0.22;
   fuseTick(now, speaking);
   el.stageNote.textContent = S.micOn ? (speaking ? "Voice active (camera off)" : "Listening (camera off)") : "Press Start";
   updateUI();
@@ -701,7 +703,7 @@ function renderLiveFrame() {
     } catch (e) { console.warn(e); }
   }
 
-  const speaking = S.vadSmooth > 0.22;
+  const speaking = !S.faceOnly && S.vadSmooth > 0.22;
   // Coverage gate: no face, tiny/off-frame mesh, or half-covered face (low landmark
   // visibility) -> face channel hard-zeroed; voice alone drives fusion in real time.
   const coverage = faceCoverageScore(S.faceBox, faceLm);
@@ -775,6 +777,7 @@ function roundRect(x, y, w, h, r) {
 }
 /* mic / voice tone */
 async function startMic() {
+  if (S.faceOnly) { setStatus(el.textInfo, "Face-only mode is enabled in start_demo.py.", "warn"); return; }
   if (S.micOn) return;
   try {
     S.micStream = await navigator.mediaDevices.getUserMedia({
@@ -1060,13 +1063,33 @@ async function sendAudioToRouter(blob, filename) {
   }
 }
 
+/* fixed modality mode from start_demo.py */
+async function loadRuntimeConfig() {
+  try {
+    const base = (el.routerUrl?.value || "http://127.0.0.1:8790").replace(/\/+$/, "");
+    const r = await fetch(`${base}/api/config`);
+    const c = await r.json();
+    S.faceOnly = !!c.face_only;
+    S.voiceOnly = !!c.voice_only;
+    S.runtimeConfigLoaded = true;
+    if (el.statusLine && (S.faceOnly || S.voiceOnly)) {
+      el.statusLine.textContent = S.faceOnly ? "Configured face-only mode." : "Configured voice-only mode.";
+    }
+    updateUI();
+  } catch (e) {
+    // Default remains face + voice if the backend config is temporarily unavailable.
+    S.runtimeConfigLoaded = false;
+  }
+}
+
 /* events */
 async function startAll() {
   if (S._startingAll) return;
+  if (!S.runtimeConfigLoaded) await loadRuntimeConfig();
   S._startingAll = true;
   try {
-    if (!S.cameraOn) await startCamera();
-    if (!S.micOn) await startMic();
+    if (!S.voiceOnly && !S.cameraOn) await startCamera();
+    if (!S.faceOnly && !S.micOn) await startMic();
     const active = S.cameraOn || S.micOn;
     if (el.btnStart) {
       el.btnStart.textContent = active ? "Stop" : "Start";
@@ -1123,5 +1146,6 @@ if (el.autoTranscribe) S.autoTranscribeOn = !!el.autoTranscribe.checked;
 if (new URLSearchParams(location.search).get("view") === "avatar") setViewMode("avatar");
 else updateAvatarCaption(S.displayedLabel || "neutral");
 updateUI();
+loadRuntimeConfig();
 console.log("AffectAR live ready");
 

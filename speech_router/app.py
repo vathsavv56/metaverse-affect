@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import Any
 
@@ -317,6 +318,14 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
     @app.exception_handler(SpeechRouterError)
     async def handle_speech_router_error(_: Request, exc: SpeechRouterError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
+
+    @app.get("/api/config")
+    def runtime_config() -> dict[str, Any]:
+        """Fixed modality mode selected in start_demo.py."""
+        face_only = os.environ.get("AFFECTAR_FACE_ONLY", "0") == "1"
+        voice_only = os.environ.get("AFFECTAR_VOICE_ONLY", "0") == "1"
+        return {"face_only": face_only, "voice_only": voice_only,
+                "mode": "face-only" if face_only else ("voice-only" if voice_only else "face+voice")}
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

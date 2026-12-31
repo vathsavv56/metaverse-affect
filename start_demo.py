@@ -24,6 +24,11 @@ WEB_DIR = ROOT / "web"
 WEB_PORT = 8000
 ROUTER_PORT = 8790
 
+# Modality mode: edit these two variables directly before starting the demo.
+# Keep both False for normal face + voice operation. Do not set both True.
+FACE_ONLY = False
+VOICE_ONLY = False
+
 
 def pids_on_port(port: int) -> list[int]:
     if os.name == "nt":
@@ -81,6 +86,10 @@ def main() -> int:
     parser.add_argument("--router-port", type=int, default=ROUTER_PORT)
     args = parser.parse_args()
 
+    if FACE_ONLY and VOICE_ONLY:
+        print("[error] FACE_ONLY and VOICE_ONLY cannot both be True")
+        return 1
+
     if not WEB_DIR.exists():
         print(f"[error] web folder not found: {WEB_DIR}")
         return 1
@@ -104,6 +113,8 @@ def main() -> int:
     env.setdefault("PYTHONUNBUFFERED", "1")
     if args.mock:
         env["AFFECTAR_SPEECH_MOCK"] = "1"
+    env["AFFECTAR_FACE_ONLY"] = "1" if FACE_ONLY else "0"
+    env["AFFECTAR_VOICE_ONLY"] = "1" if VOICE_ONLY else "0"
 
     py = sys.executable
     procs: list[subprocess.Popen] = []
