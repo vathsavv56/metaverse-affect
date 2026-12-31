@@ -25,6 +25,23 @@ _FACE_LABELS7 = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surpr
 _FACE_LABELS8 = ["anger", "contempt", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
 
 
+def _preferred_device(torch) -> tuple[str, str]:
+    """Explicitly select the NVIDIA RTX 2050 CUDA device by name when present.
+
+    PyTorch CUDA enumeration only ever lists NVIDIA devices (the Intel iGPU is not
+    a CUDA device), but we still select by name so the intent is hard-coded and
+    verifiable: prefer any device whose name contains "2050", else cuda:0.
+    Returns (device_string, device_name).
+    """
+    if torch.cuda.is_available():
+        for i in range(torch.cuda.device_count()):
+            name = torch.cuda.get_device_name(i)
+            if "2050" in name:
+                return f"cuda:{i}", name
+        return "cuda:0", torch.cuda.get_device_name(0)
+    return "cpu", "cpu"
+
+
 def _load_face_backend() -> bool:
     """Load the face emotion model once: BEiT-Large (GPU if possible), else ONNX fallback."""
     if _FACE["backend"] is not None:
@@ -41,16 +58,17 @@ def _load_face_backend() -> bool:
             try:
                 import torch
                 from transformers import BeitForImageClassification
-                device = "cuda" if torch.cuda.is_available() else "cpu"
+                device, device_name = _preferred_device(torch)
                 model = BeitForImageClassification.from_pretrained(str(beit_dir))
                 model.eval()
-                if device == "cuda":
+                if device.startswith("cuda"):
                     model = model.to(device).half()
                 _FACE["torch"] = torch
                 _FACE["beit_model"] = model
                 _FACE["beit_device"] = device
-                _FACE["beit_dtype"] = torch.float16 if device == "cuda" else torch.float32
-                _FACE["model_name"] = "BEiT-Large (AffectNet+RAF-DB+FER-2013) [" + device + "]"
+                _FACE["beit_dtype"] = torch.float16 if device.startswith("cuda") else torch.float32
+                _FACE["beit_device_name"] = device_name
+                _FACE["model_name"] = "BEiT-Large (AffectNet+RAF-DB+FER-2013) [" + device + " " + device_name + "]"
                 _FACE["backend"] = "beit"
                 return True
             except Exception as e:
@@ -120,13 +138,14 @@ def _load_audEERING_voice() -> bool:
             with torch.no_grad():
                 dense.weight.copy_(sd["classifier.dense.weight"]); dense.bias.copy_(sd["classifier.dense.bias"])
                 out_proj.weight.copy_(sd["classifier.out_proj.weight"]); out_proj.bias.copy_(sd["classifier.out_proj.bias"])
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-            dtype = torch.float16 if device == "cuda" else torch.float32
+            device, device_name = _preferred_device(torch)
+            dtype = torch.float16 if device.startswith("cuda") else torch.float32
             _FACE["vad_torch"] = torch
             _FACE["vad_backbone"] = backbone.to(device=device, dtype=dtype).eval()
             _FACE["vad_dense"] = dense.to(device=device, dtype=dtype).eval()
             _FACE["vad_out"] = out_proj.to(device=device, dtype=dtype).eval()
             _FACE["vad_device"] = device
+            _FACE["vad_device_name"] = device_name
             _FACE["vad_dtype"] = dtype
             _FACE["voice_backend"] = "audeering"
             return True
@@ -177,14 +196,15 @@ def _load_tiantiaf_voice() -> bool:
             emotion_layer.load_state_dict({k[len("emotion_layer."):]: v for k, v in sd.items() if k.startswith("emotion_layer.")})
             layer_weights = nn.Parameter(sd["weights"].clone())
             del sd
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-            dtype = torch.float16 if device == "cuda" else torch.float32
+            device, device_name = _preferred_device(torch)
+            dtype = torch.float16 if device.startswith("cuda") else torch.float32
             _FACE["tia_torch"] = torch
             _FACE["tia_backbone"] = backbone.to(device=device, dtype=dtype).eval()
             _FACE["tia_seq"] = model_seq.to(device=device, dtype=dtype).eval()
             _FACE["tia_head"] = emotion_layer.to(device=device, dtype=dtype).eval()
             _FACE["tia_weights"] = layer_weights.to(device=device, dtype=dtype)
             _FACE["tia_device"] = device
+            _FACE["tia_device_name"] = device_name
             _FACE["tia_dtype"] = dtype
             _FACE["tiantiaf_backend"] = True
             return True
@@ -474,30 +494,31 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
         if len(audio) > max_len:
             audio = audio[-max_len:]
 
-        # Primary path: tiantiaf WavLM-large categorical (MSP-Podcast) -> 7-class probs
-        tia_probs = _predict_voice_tiantiaf(audio)
-        if tia_probs is not None:
-            top = int(np.argmax(tia_probs))
-            return {
-                "ok": True,
-                "model": f"tiantiaf-wavlm-large-categorical-emotion (WavLM-large MSP) [{_FACE.get('tia_device', '?')}]",
-                "labels": _FACE_LABELS7,
-                "probs": tia_probs,
-                "top": _FACE_LABELS7[top],
-                "confidence": float(tia_probs[top]),
-            }
-
-        # Fallback 1: audEERING V/A/D -> prototype Gaussian 7-class probs
+        # Primary path (best measured on unseen-IEMOCAP probe, 0.675 restricted-4):
+        # audEERING V/A/D -> prototype Gaussian 7-class probs
         vad_probs = _predict_voice_audEERING(audio)
         if vad_probs is not None:
             top = int(np.argmax(vad_probs))
             return {
                 "ok": True,
-                "model": f"audeering-wav2vec2-large-robust-12-msp-dim (VAD->prototype) [{_FACE.get('vad_device', '?')}]",
+                "model": f"audeering-wav2vec2-large-robust-12-msp-dim (VAD->prototype) [{_FACE.get('vad_device', '?')} {_FACE.get('vad_device_name', '')}]",
                 "labels": _FACE_LABELS7,
                 "probs": vad_probs,
                 "top": _FACE_LABELS7[top],
                 "confidence": float(vad_probs[top]),
+            }
+
+        # Fallback 1: tiantiaf WavLM-large categorical (MSP-Podcast) -> 7-class probs
+        tia_probs = _predict_voice_tiantiaf(audio)
+        if tia_probs is not None:
+            top = int(np.argmax(tia_probs))
+            return {
+                "ok": True,
+                "model": f"tiantiaf-wavlm-large-categorical-emotion (WavLM-large MSP) [{_FACE.get('tia_device', '?')} {_FACE.get('tia_device_name', '')}]",
+                "labels": _FACE_LABELS7,
+                "probs": tia_probs,
+                "top": _FACE_LABELS7[top],
+                "confidence": float(tia_probs[top]),
             }
 
         # Fallback: wav2vec2 SER ONNX (v3.1 path)
