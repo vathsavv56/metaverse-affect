@@ -1,14 +1,14 @@
 ﻿# STATUS — AffectAR (Metaverse Affect)
 
-**Last updated:** 2026-12-26 (v5 final: GPU BEiT-Large face model + face crop + 5-avatar switcher; paper v5)
+**Last updated:** 2026-12-31 (v6: audEERING dimensional voice model on CUDA + V/A/D-prototype formula; paper v6)
 
-## Current state (v5, final)
+## Current state (v6)
 - **v5:** face emotion upgraded from HSEmotion `enet_b2_8` to **BEiT-Large** (`Tanneru/Facial-Emotion-Detection-FER-RAFDB-AffectNet-BEIT-Large`, 303M params, 7 classes, Apache-2.0) in `/api/predict_face`, running **fp16 on CUDA** (RTX 2050 4GB) via `torch 2.11.0+cu128`; automatic fallback to `enet_b2_8.onnx` on CPU. Frontend now sends a **cropped face** (MediaPipe landmark bbox, square 1.35x margin, 288x288 JPEG) instead of the full frame and skips backend calls with no face. Measured: ~34 ms/img GPU inference (vs ~614 ms CPU fp32), ~41 ms warm endpoint, ~1.27 GB VRAM. 30-image FER-2013 sanity sample: BEiT-Large GPU 56.7% acc / 0.437 F1 vs current enet_b2_8 40% / 0.355 - tiny/biased (BEiT trained on FER-2013), not a real benchmark. See `reports/v5_report.md`, `reports/gpu_face_model_analysis.md`.
 - Repo: `https://github.com/vathsavv56/metaverse-affect` (`main`, public). Latest: v5 release commit.
 - Demo: **live camera + voice only** (no replay), one **Start/Stop** button. Camera/Avatar toggle shows either live camera or a premade 3D avatar from TalkingHead (5 faces: Avaturn, Avatar SDK, Brunette, MPFB, VRoid; ARKit blendshapes; non-commercial/CC0 mix) whose expression reacts to detected emotion; a dropdown + arrows at the top-right with `?avatar=<id>` switches all 5 faces (no manual emotion-preview bar). Old ReadyPlayerMe "Kate" assets remain but are unused.
 - Prediction uses **1 face model + 1 voice model** (local backend via FastAPI):
   - Face: BEiT-Large fp16 on CUDA (preferred); fallback HSEmotion/EmotiEffLib `enet_b2_8.onnx` (AffectNet 8-class -> app 7 classes; contempt dropped; reported 66.29% 7-class / 63.03% 8-class by model authors).
-  - Voice: wav2vec2 speech-emotion ONNX `wav2vec2_emotion_fp16.onnx` (7 classes). ~79.9% validation accuracy (model card). Runs only when speech detected.
+  - Voice (v6): audEERING `wav2vec2-large-robust-12-ft-emotion-msp-dim` (165M, MSP-Podcast V/A/D regression) in torch fp16 on CUDA + fixed Gaussian V/A/D-prototype formula (sigma=0.25) -> 7-class posterior for the unchanged v4.2 fusion. Unseen-IEMOCAP probe (120 clips): restricted-4 0.675 vs previous wav2vec2-base ONNX 0.475; 46 ms/clip, 0.48 GB peak VRAM. Previous ONNX (`wav2vec2_emotion_fp16.onnx`, Dpngtm base) retained as fallback/baseline. See `experiments/bench_ser_audeering.py`, `results/ser_audeering_bench.json`.
 - Fusion (v4.2): confidence-weighted (quality × entropy+margin confidence), log-prob agreement blend, disagreement down-weighting, silence/no-face gating, adaptive EMA+hysteresis.
 - Avatar (v5): 5 TalkingHead GLBs (`avaturn`, `avatarsdk`, `brunette`, `mpfb`, `vroid`) with in-page switch + loading overlay + `?view=avatar&avatar=<id>` deep links; `vroid.glb` uses Three.js `MeshoptDecoder`; per-avatar auto-framing; `eyesLookDown` aliased to split eye-look morphs on heads lacking it.
 - Voice stability/cleanup: VAD/RMS speech gate (no prediction on silence), browser noiseSuppression/echoCancellation/autoGainControl + WebAudio high-pass + compressor. Voice window ~5s, update ~2s.
@@ -23,6 +23,7 @@
 - v4.1 (`5ef8e4b`/`5a4d3d6`): premade Kate avatar + Camera/Avatar toggle; voice silence gate + mic noise cleanup. Paper v4.1.
 - v4.2 final (`f12610b`/`caeff23`/`ca2e5d1`): confidence-weighted face+voice fusion merge + adaptive smoothing. Paper v4.2.
 - v5: BEiT-Large face emotion on CUDA GPU (fp16) + MediaPipe face crop + ONNX fallback; 5 TalkingHead avatars with switcher; paper v5 + PDF. See `reports/v5_report.md`.
+- v6: voice model replaced (audEERING dimensional + V/A/D-prototype Eq.) after unseen-IEMOCAP probe beat both the previous base ONNX and a larger RAVDESS-only model; ensembles with the old voice model hurt and were rejected; paper v6.
 
 ## Real measured results (honest)
 - GoEmotions text (7-class, 4k TF-IDF+LR): acc 0.614, macro-F1 0.515 [0.490,0.540], ECE 0.044->0.020.

@@ -1,4 +1,4 @@
-﻿v5 (final)
+﻿v6
 - v1: baseline
 - v2: better face model
 - v3: face+voice only (HSEmotion B2 + wav2vec2 SER), single Start
@@ -6,3 +6,4 @@
 - v4.1: Kate 3D avatar + Camera/Avatar toggle + emotion-reactive face + voice stability + mic noise cleanup
 - v4.2: final fusion accuracy pass (confidence-weighted face+voice merge, adaptive smoothing, silence/no-face gating)
 - v5: BEiT-Large face emotion on CUDA GPU (fp16) + MediaPipe face crop + ONNX fallback; 5 TalkingHead premade avatars with in-page switcher; paper v5
+- v6: audEERING dimensional wav2vec2-large-robust-12 (MSP-Podcast) voice model on CUDA fp16 + fixed V/A/D-prototype Gaussian formula replacing wav2vec2 SER; +20.0 restricted-4 pts on unseen IEMOCAP probe (120 clips, 0.675 vs 0.475), 46 ms/clip, 0.48 GB VRAM; paper v6

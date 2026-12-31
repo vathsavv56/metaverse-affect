@@ -51,6 +51,22 @@ function confidenceOf(p) {
   const cert = 1 - entropyNorm(p);
   return clamp(0.55 * cert + 0.45 * margin * 2.2, 0, 1);
 }
+// Face coverage 0..1: how much of a usable face is actually in frame.
+// Combines landmark visibility (half-covered faces report low visibility),
+// mesh size (tiny/far mesh = unreliable), and frame-edge contact (face cut off).
+function faceCoverageScore(box, landmarks) {
+  if (!box || !(box.w > 0) || !(box.h > 0)) return 0;
+  const area = box.w * box.h;
+  const sizeF = clamp(area / 0.03, 0, 1); // mesh spanning <3% of frame is too small to trust
+  const edge = (box.x < 0.01 || box.y < 0.01 || box.x + box.w > 0.99 || box.y + box.h > 0.99) ? 0.45 : 1;
+  let visFrac = 1;
+  if (Array.isArray(landmarks) && landmarks.length) {
+    let vis = 0, visN = 0;
+    for (const p of landmarks) { if (p.visibility !== undefined) { visN++; if (p.visibility > 0.5) vis++; } }
+    if (visN) visFrac = vis / visN;
+  }
+  return clamp(Math.min(sizeF, visFrac) * edge, 0, 1);
+}
 
 function mlpForward(model, xVec) {
   const mean = model.mean, scale = model.scale;
@@ -81,7 +97,9 @@ async function predictVoiceBackend() {
   if (!S.micOn) return null;
   const base = (el.routerUrl?.value || "http://127.0.0.1:8790").replace(/\/+$/, "");
   const now = performance.now();
-  if (now - (S._lastVoiceReqTs || 0) < 1500) return S._lastVoiceBackend || null;
+  // Voice-only (camera off / no usable face): refresh faster so voice drives the label in real time.
+  const minGap = (!S.cameraOn || S.faceQuality <= 0.02) ? 800 : 1500;
+  if (now - (S._lastVoiceReqTs || 0) < minGap) return S._lastVoiceBackend || null;
   if (S._voiceReqBusy) return S._lastVoiceBackend || null;
   S._lastVoiceReqTs = now;
   S._voiceReqBusy = true;
@@ -124,7 +142,7 @@ async function predictVoiceBackend() {
 }
 function scheduleVoicePredict() {
   if (S._voiceTimer) clearInterval(S._voiceTimer);
-  S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 2000);
+  S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 1000);
 }
 
 // Face emotion model via local backend: BEiT-Large on GPU (falls back to HSEmotion enet_b2_8 ONNX).
@@ -515,7 +533,7 @@ async function startCamera() {
     el.stageNote.textContent = "Loading face model...";
     updateUI();
     await ensureFaceLandmarker();
-    requestAnimationFrame(processFrame);
+    kickFrameLoop();
   } catch (e) {
     console.error(e);
     el.stageNote.textContent = "Camera permission denied or unavailable.";
@@ -526,6 +544,9 @@ async function startCamera() {
 
 function stopCamera() {
   S.running = false; S.cameraOn = false;
+  // Camera off: hard-zero the face channel so no stale face emotion can leak into fusion.
+  S.faceProbs = uniform(); S.faceQuality = 0; S.faceBox = null; S.faceCoverage = 0;
+  S._lastFaceBackend = null; S._faceBackendOk = false;
   if (S.stream) { for (const t of S.stream.getTracks()) t.stop(); S.stream = null; }
   el.video.srcObject = null;
   el.btnCamera.textContent = "Start camera";
@@ -534,12 +555,65 @@ function stopCamera() {
   drawIdle(); updateUI();
 }
 
+// Fusion/display tick extracted from the camera loop so it keeps running
+// (voice-only) when the camera is off or no usable face is present.
+function fuseTick(now, speaking) {
+  // voice tone decay when not speaking (faster after pause to avoid stale voice steering)
+  if (!speaking) {
+    const sinceSpeech = now - (S.lastSpeechTs || -999);
+    const decay = sinceSpeech > 1.2 ? 0.88 : 0.95;
+    S.voiceQuality = Math.max(0, S.voiceQuality * decay);
+    if (S.voiceQuality < 0.06) { S.voiceQuality = 0; S.voiceProbs = uniform(); S._lastVoiceBackend = null; }
+  }
+
+  // text expiry
+  const textAge = now - S.textAt;
+  if (S.textAt < 0 || textAge > 10) { S.textQuality = Math.max(0, S.textQuality * 0.96); if (S.textQuality < 0.02) S.textQuality = 0; }
+  else { S.textQuality = clamp(1.0 - Math.max(0, textAge - 6) / 4, 0, 1) * 0.95; }
+
+  // fuse (face channel contributes only when quality > 0.02; zeroed when camera off/covered)
+  const fused = fuse([
+    { name: "face", probs: S.faceProbs, quality: S.faceQuality },
+    { name: "voice", probs: S.voiceProbs, quality: S.voiceQuality },
+    { name: "text", probs: S.textProbs, quality: S.textQuality },
+  ]);
+  S.fusedProbs = fused.probs;
+  const out = S.hysteresis.step(fused.probs, now);
+  S.emaProbs = out.pHat;
+  S.displayedLabel = EMOTIONS[out.label];
+
+  // conflict
+  const vt = valence(S.textProbs);
+  const va = valence(S.voiceQuality > 0.2 ? S.voiceProbs : S.faceProbs);
+  S.conflict = S.textQuality > 0.25 && Math.max(S.voiceQuality, S.faceQuality) > 0.25 && Math.abs(vt - va) > 0.45;
+}
+
+function renderVoiceOnlyFrame() {
+  const now = performance.now() / 1000;
+  S.faceQuality = 0; S.faceProbs = uniform(); S.faceCoverage = 0;
+  const speaking = S.vadSmooth > 0.22;
+  fuseTick(now, speaking);
+  el.stageNote.textContent = S.micOn ? (speaking ? "Voice active (camera off)" : "Listening (camera off)") : "Press Start";
+  updateUI();
+}
+
+function kickFrameLoop() {
+  if (!S._frameLoopActive) { S._frameLoopActive = true; requestAnimationFrame(processFrame); }
+}
+
 function processFrame() {
-  if (!S.running || !S.cameraOn) return;
-  const v = el.video;
-  if (v.readyState >= 2 && v.currentTime !== S.lastVideoTime) {
-    S.lastVideoTime = v.currentTime;
-    renderLiveFrame();
+  S._frameLoopActive = true;
+  if (S.cameraOn && S.running) {
+    const v = el.video;
+    if (v.readyState >= 2 && v.currentTime !== S.lastVideoTime) {
+      S.lastVideoTime = v.currentTime;
+      renderLiveFrame();
+    }
+  } else if (S.micOn) {
+    renderVoiceOnlyFrame();
+  } else {
+    S._frameLoopActive = false;
+    return;
   }
   requestAnimationFrame(processFrame);
 }
@@ -559,6 +633,7 @@ function renderLiveFrame() {
   S.lastFrameTs = now;
 
   let found = 0;
+  let faceLm = null;
   let poseVec = zeroVec(BLENDSHAPE_NAMES.length);
   let anchor = { x: 0.5, y: 0.5 };
   if (S.faceLandmarker) {
@@ -568,6 +643,7 @@ function renderLiveFrame() {
       const bs = res.faceBlendshapes && res.faceBlendshapes[0] && res.faceBlendshapes[0].categories;
       if (bs) { poseVec = faceVector(bs); found = 1.0; }
       if (face && face.length) {
+        faceLm = face;
         let minX = 1, minY = 1, maxX = 0, maxY = 0;
         for (const p of face) {
           const px = p.x ?? 0, py = p.y ?? 0;
@@ -584,15 +660,19 @@ function renderLiveFrame() {
   }
 
   const speaking = S.vadSmooth > 0.22;
-  // v2: ONE face model = EmotiEffLib/HSEmotion enet_b0_8 ONNX (backend). Fallback to old blendshape MLP only if backend unavailable.
-  let fq = clamp(found, 0, 1) * (0.25 + 0.75 * clamp(luma / 0.55, 0, 1));
+  // Coverage gate: no face, tiny/off-frame mesh, or half-covered face (low landmark
+  // visibility) -> face channel hard-zeroed; voice alone drives fusion in real time.
+  const coverage = faceCoverageScore(S.faceBox, faceLm);
+  S.faceCoverage = coverage;
+  const faceUsable = found >= 0.2 && coverage >= 0.35;
+  let fq = faceUsable ? clamp(found, 0, 1) * (0.25 + 0.75 * clamp(luma / 0.55, 0, 1)) * (0.25 + 0.75 * coverage) : 0;
   if (speaking) fq *= 0.85; // mouth motion less reliable while speaking
-  if (found < 0.2) fq = 0; // no face -> do not guess
   S.faceQuality = fq;
 
-  if (found < 0.2) {
+  if (!faceUsable) {
     S.faceProbs = uniform();
-    S.faceModelName = 'no face';
+    S.faceModelName = found < 0.2 ? 'no face' : 'face covered';
+    S._lastFaceBackend = null; // discard stale backend probs from a previously visible face
   } else if (S._faceBackendOk && S._lastFaceBackend && Array.isArray(S._lastFaceBackend.probs)) {
     S.faceProbs = S._lastFaceBackend.probs;
     S.faceModelName = S._lastFaceBackend.model || 'BEiT-Large';
@@ -605,37 +685,10 @@ function renderLiveFrame() {
   // Fold model confidence into face quality so uncertain face frames don't dominate.
   const faceConf = confidenceOf(S.faceProbs);
   S.faceQuality = clamp(S.faceQuality * (0.45 + 0.55 * faceConf), 0, 1);
-  // trigger async backend update (rate-limited inside); skip when no face in frame
-  if (found >= 0.2) predictFaceBackend().then((j) => { if (j && j.ok) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
+  // trigger async backend update (rate-limited inside); skip when no usable face in frame
+  if (faceUsable) predictFaceBackend().then((j) => { if (j && j.ok) { S._lastFaceBackend = j; S._faceBackendOk = true; } }).catch(() => {});
 
-  // voice tone decay when not speaking (faster after pause to avoid stale voice steering)
-  if (!speaking) {
-    const sinceSpeech = now - (S.lastSpeechTs || -999);
-    const decay = sinceSpeech > 1.2 ? 0.88 : 0.95;
-    S.voiceQuality = Math.max(0, S.voiceQuality * decay);
-    if (S.voiceQuality < 0.06) { S.voiceQuality = 0; S.voiceProbs = uniform(); S._lastVoiceBackend = null; }
-  }
-
-  // text expiry
-  const textAge = now - S.textAt;
-  if (S.textAt < 0 || textAge > 10) { S.textQuality = Math.max(0, S.textQuality * 0.96); if (S.textQuality < 0.02) S.textQuality = 0; }
-  else { S.textQuality = clamp(1.0 - Math.max(0, textAge - 6) / 4, 0, 1) * 0.95; }
-
-  // fuse
-  const fused = fuse([
-    { name: "face", probs: S.faceProbs, quality: S.faceQuality },
-    { name: "voice", probs: S.voiceProbs, quality: S.voiceQuality },
-    { name: "text", probs: S.textProbs, quality: S.textQuality },
-  ]);
-  S.fusedProbs = fused.probs;
-  const out = S.hysteresis.step(fused.probs, now);
-  S.emaProbs = out.pHat;
-  S.displayedLabel = EMOTIONS[out.label];
-
-  // conflict
-  const vt = valence(S.textProbs);
-  const va = valence(S.voiceQuality > 0.2 ? S.voiceProbs : S.faceProbs);
-  S.conflict = S.textQuality > 0.25 && Math.max(S.voiceQuality, S.faceQuality) > 0.25 && Math.abs(vt - va) > 0.45;
+  fuseTick(now, speaking);
 
   // draw overlay
   const ax = S.anchorX.step(anchor.x, dt, luma);
@@ -657,16 +710,16 @@ function renderLiveFrame() {
   roundRect(14, h - 48, tw + 22, 34, 7); ctx.fill();
   ctx.fillStyle = "#fafafa"; ctx.fillText(txt, 25, h - 26);
 
-  if (found < 0.2) {
+  if (!faceUsable) {
     ctx.fillStyle = "#f59e0b"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif";
-    ctx.fillText("No face detected", 18, 46);
+    ctx.fillText(found < 0.2 ? "No face detected" : "Face covered — voice only", 18, 46);
   }
   // small status
   ctx.fillStyle = "rgba(228, 228, 231, 0.75)"; ctx.font = "11.5px -apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif";
-  const info = `face ${S.faceQuality.toFixed(2)}  ·  voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"}`;
+  const info = `face ${S.faceQuality.toFixed(2)} cov ${(S.faceCoverage || 0).toFixed(2)}  ·  voice ${S.micOn ? S.voiceQuality.toFixed(2) : "off"}`;
   ctx.fillText(info, w - ctx.measureText(info).width - 14, h - 14);
 
-  el.stageNote.textContent = found < 0.2 ? "No face detected — move into frame" : (speaking ? "Voice active" : "Tracking face" + (S.micOn ? " · Mic active" : ""));
+  el.stageNote.textContent = !faceUsable ? (found < 0.2 ? "No face detected — voice only" : "Face covered — voice only") : (speaking ? "Voice active" : "Tracking face" + (S.micOn ? " · Mic active" : ""));
   updateUI();
 }
 
@@ -731,6 +784,7 @@ async function startMic() {
     if (el.statusLine) el.statusLine.textContent = "Running (camera + mic).";
     pumpVad();
     scheduleVoicePredict();
+    kickFrameLoop(); // ensure fusion/display tick runs even in mic-only mode
   } catch (e) {
     console.error(e);
     setStatus(el.textInfo, "Mic unavailable: " + (e.message || e) + ". Face and typed text still work.", "err");

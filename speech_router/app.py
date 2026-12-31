@@ -75,6 +75,89 @@ def _load_face_backend() -> bool:
         return False
 
 
+# Voice emotion (v6): audEERING dimensional wav2vec2-large-robust-12 (MSP-Podcast,
+# V/A/D regression) via PyTorch, mapped to the 7 app classes by a fixed Gaussian
+# prototype rule. Preferred path; the wav2vec2 SER ONNX below remains the fallback.
+_VAD_PROTO7 = [  # (valence, arousal, dominance) per _FACE_LABELS7 class
+    (0.25, 0.82, 0.62),  # anger
+    (0.30, 0.52, 0.48),  # disgust
+    (0.35, 0.78, 0.30),  # fear
+    (0.80, 0.65, 0.52),  # joy
+    (0.50, 0.40, 0.45),  # neutral
+    (0.25, 0.30, 0.35),  # sadness
+    (0.55, 0.85, 0.45),  # surprise
+]
+_VAD_SIGMA = 0.25
+
+
+def _load_audEERING_voice() -> bool:
+    """Load the audEERING V/A/D model once (CUDA fp16 if available, else CPU fp32)."""
+    if _FACE.get("voice_backend") is not None:
+        return _FACE["voice_backend"] == "audeering"
+    with _FACE_LOCK:
+        if _FACE.get("voice_backend") is not None:
+            return _FACE["voice_backend"] == "audeering"
+        from pathlib import Path
+        cand_dir = Path(__file__).resolve().parent.parent / "models" / "audeering-wav2vec2-large-robust-12-msp-dim"
+        if not (cand_dir / "model.safetensors").exists():
+            _FACE["voice_backend"] = "unavailable"
+            return False
+        try:
+            import torch
+            import torch.nn as nn
+            from safetensors.torch import load_file
+            from transformers import AutoConfig, Wav2Vec2Model
+
+            cfg = AutoConfig.from_pretrained(str(cand_dir))
+            backbone = Wav2Vec2Model(cfg)
+            sd = load_file(str(cand_dir / "model.safetensors"))
+            bsd = {k[len("wav2vec2."):]: v for k, v in sd.items() if k.startswith("wav2vec2.")}
+            missing, unexpected = backbone.load_state_dict(bsd, strict=False)
+            if missing or unexpected:
+                raise RuntimeError(f"audEERING backbone load mismatch: missing={missing[:3]} unexpected={unexpected[:3]}")
+            dense = nn.Linear(cfg.hidden_size, cfg.hidden_size)
+            out_proj = nn.Linear(cfg.hidden_size, 3)
+            with torch.no_grad():
+                dense.weight.copy_(sd["classifier.dense.weight"]); dense.bias.copy_(sd["classifier.dense.bias"])
+                out_proj.weight.copy_(sd["classifier.out_proj.weight"]); out_proj.bias.copy_(sd["classifier.out_proj.bias"])
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            dtype = torch.float16 if device == "cuda" else torch.float32
+            _FACE["vad_torch"] = torch
+            _FACE["vad_backbone"] = backbone.to(device=device, dtype=dtype).eval()
+            _FACE["vad_dense"] = dense.to(device=device, dtype=dtype).eval()
+            _FACE["vad_out"] = out_proj.to(device=device, dtype=dtype).eval()
+            _FACE["vad_device"] = device
+            _FACE["vad_dtype"] = dtype
+            _FACE["voice_backend"] = "audeering"
+            return True
+        except Exception as e:
+            _FACE["vad_error"] = str(e)
+            _FACE["voice_backend"] = "unavailable"
+            return False
+
+
+def _predict_voice_audEERING(audio16k) -> list[float] | None:
+    """Return 7-class probs via V/A/D prototype rule, or None if the model is unavailable."""
+    if not _load_audEERING_voice():
+        return None
+    import numpy as np
+    torch = _FACE["vad_torch"]
+    x = np.asarray(audio16k, dtype=np.float32)
+    x = (x - float(x.mean())) / (float(x.std()) + 1e-8)  # HF processor normalization (do_normalize=true)
+    iv = torch.tensor(x[None, :], dtype=_FACE["vad_dtype"], device=_FACE["vad_device"])
+    with torch.no_grad():
+        hs = _FACE["vad_backbone"](input_values=iv).last_hidden_state
+        logits = _FACE["vad_out"](torch.tanh(_FACE["vad_dense"](hs.mean(dim=1))))[0].float().cpu().numpy()
+    arousal, dominance, valence = (float(v) for v in logits)
+    vad = np.array([valence, arousal, dominance], dtype=np.float64)
+    vad = np.clip(vad, 0.0, 1.0)
+    protos = np.array(_VAD_PROTO7, dtype=np.float64)
+    d2 = ((vad[None, :] - protos) ** 2).sum(axis=1)
+    p = np.exp(-d2 / (2 * _VAD_SIGMA ** 2))
+    p = p / p.sum()
+    return p.astype(float).tolist()
+
+
 def create_app(settings: Settings | None = None, *, hex_client: HexBackend | None = None) -> FastAPI:
     """Create the FastAPI application.
 
@@ -246,34 +329,13 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
     def predict_voice(
         file: UploadFile = File(..., description="WAV audio (any sr/channels; will be converted to 16k mono)."),
     ) -> dict[str, Any]:
-        """v3: ONE pretrained voice emotion model (wav2vec2 emotion ONNX, q4)."""
+        """v6: audEERING dimensional voice model (V/A/D -> prototype 7-class probs) preferred;
+        wav2vec2 SER ONNX remains the fallback when the torch model/files are unavailable."""
         import io, wave
         try:
             import numpy as np
-            import onnxruntime as ort
         except Exception as e:
             return {"ok": False, "error": f"missing dependency: {e}"}
-
-        if _FACE.get("voice_sess") is None:
-            from pathlib import Path
-            root = Path(__file__).resolve().parent.parent / "models"
-            # v3.1: prefer higher-quality quantization for accuracy (fits 8GB RAM)
-            candidates = [
-                "wav2vec2_emotion_fp16.onnx",
-                "wav2vec2_emotion_q4f16.onnx",
-                "wav2vec2_emotion_q4.onnx",
-            ]
-            model_path = None
-            for name in candidates:
-                if (root / name).exists():
-                    model_path = root / name
-                    break
-            if model_path is None:
-                return {"ok": False, "error": f"voice model not found in {root}"}
-            _FACE["voice_sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
-            _FACE["voice_model_name"] = model_path.name
-            # model labels: angry, calm, disgust, fearful, happy, sad, surprised
-            _FACE["voice_labels_src"] = ["angry","calm","disgust","fearful","happy","sad","surprised"]
 
         try:
             raw = file.file.read()
@@ -329,6 +391,43 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
         max_len = 16000 * 10
         if len(audio) > max_len:
             audio = audio[-max_len:]
+
+        # v6 preferred path: audEERING V/A/D -> prototype Gaussian 7-class probs
+        vad_probs = _predict_voice_audEERING(audio)
+        if vad_probs is not None:
+            top = int(np.argmax(vad_probs))
+            return {
+                "ok": True,
+                "model": f"audeering-wav2vec2-large-robust-12-msp-dim (VAD->prototype) [{_FACE.get('vad_device', '?')}]",
+                "labels": _FACE_LABELS7,
+                "probs": vad_probs,
+                "top": _FACE_LABELS7[top],
+                "confidence": float(vad_probs[top]),
+            }
+
+        # Fallback: wav2vec2 SER ONNX (v3.1 path)
+        if _FACE.get("voice_sess") is None:
+            try:
+                import onnxruntime as ort
+            except Exception as e:
+                return {"ok": False, "error": f"missing dependency: {e}"}
+            from pathlib import Path
+            root = Path(__file__).resolve().parent.parent / "models"
+            candidates = [
+                "wav2vec2_emotion_fp16.onnx",
+                "wav2vec2_emotion_q4f16.onnx",
+                "wav2vec2_emotion_q4.onnx",
+            ]
+            model_path = None
+            for name in candidates:
+                if (root / name).exists():
+                    model_path = root / name
+                    break
+            if model_path is None:
+                return {"ok": False, "error": f"voice model not found in {root}"}
+            _FACE["voice_sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+            _FACE["voice_model_name"] = model_path.name
+            _FACE["voice_labels_src"] = ["angry", "calm", "disgust", "fearful", "happy", "sad", "surprised"]
         # normalize
         peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
         if peak > 0:

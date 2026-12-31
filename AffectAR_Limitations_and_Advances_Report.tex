@@ -1,0 +1,118 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\title{\textbf{What Prior Work Could Not Do --- and What AffectAR Changed}\\[4pt]
+\large Limitations from Two Literature Audits (46 Referenced Papers),\\ What Was Overcome, Partially Overcome, or Not Overcome}
+\author{AffectAR Project (v6)}
+\date{31 December 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report synthesises two literature audits stored in this repository --- \textit{Multimodal affective WebAR with stabilized tracking} (23 papers, P1--P23) and \textit{Prosody-Aware Attentive Listener Avatar} (23 papers, A1--D5) --- into one limitation taxonomy, then maps every limitation group to the final local-first real-time emotion system (AffectAR v6: MediaPipe face crop + BEiT-Large face model, audEERING dimensional voice model, quality/confidence-weighted log-probability fusion, adaptive hysteresis, five premade TalkingHead avatars, optional local Hex speech router). Each group is marked \textbf{Overcome}, \textbf{Partially overcome}, or \textbf{Not overcome}, with the measured evidence and its limits. The goal throughout is local-first, fast, real-time \emph{expressed}-emotion recognition from face \emph{and} voice on an ordinary laptop, with no cloud inference.
+\end{abstract}
+
+\section{How this report was compiled}
+Two independent extraction passes read the two source PDFs in full. Audit~1 (\textit{Multimodal\ldots}) covers P1--P23 in four clusters (WebAR tracking/filtering; lightweight FER; speech-to-text/text/sarcasm; multimodal fusion/XR) and states its own caveat: most entries come from abstracts/excerpts, only P22 was read in full, six entries are dagger-marked (details from reference lists), and ``every gain named is a target to test, not a result''. Audit~2 (\textit{Prosody\ldots}) covers A1--D5 in four clusters (attentive-listener generation; speech emotion/prosody; streaming STT/fusion; blendshape/web avatars) and flags metadata verification for A5, C2, C6, D3, D5. Overlaps (e.g.\ MELD P18, MUStARD/Castro P16, RAVDESS/CREMA-D datasets) are de-duplicated below; preprints/tools named in Audit~1 (arXiv:2611.10097 blendshape preprint, MDN Web Speech API, MindAR 1.2.1, Whisper-tiny-in-Colab) are noted where relevant.
+
+\textbf{The combining formula (used in v4.2--v6, unchanged in v6).} Each channel $m$ (face, voice; text historically) produces a 7-class posterior $p_m$ and a measured quality $q_m\in[0,1]$ (face: detection$\times$luma, scaled by speaking; voice: speech activity, loudness, model confidence; channels with $q_m\le0.02$ are dropped). Confidence combines certainty and separation:
+$c_m=\mathrm{clamp}\bigl(0.55(1-H_m/\log K)+0.99\,(p_{(1)}-p_{(2)}),0,1\bigr)$ with normalised entropy $H_m$.
+Score $s_m=q_m^{1.1}(0.25+0.75c_m)\cdot\mathrm{prior}_m$ (prior 1.0 face/voice). Agreeing top classes boost scores $\times1.15$; disagreeing weaker channels are down-weighted by $(1-0.35\cdot\mathrm{gap})$. Fusion is a weighted geometric mean,
+$\log \bar p_k=\sum_m w_m\log p_{m,k}$, $w_m=s_m/\sum s$,
+followed by temperature softening (T=0.90 when confident). An adaptive EMA ($\tau$=0.28\,s confident, 0.45\,s mid, 0.70\,s unsure) plus lead-and-hold hysteresis produces the displayed label. Cost: $O(3\times7)$ arithmetic --- negligible beside model inference. V6 changes only the voice posterior fed into this formula: audEERING valence/arousal/dominance $\mathbf{u}$ mapped by fixed prototypes, $p^{\mathrm{voice}}_k\propto\exp(-\|\mathbf{u}-\boldsymbol\mu_k\|^2/2\sigma^2)$, $\sigma=0.25$.
+
+\section{Limitations stated in the two audits (grouped, de-duplicated)}
+
+\subsection{Tracking, filtering, and browser budgets}
+\begin{itemize}[leftmargin=4mm]
+\item One Euro is quality-blind and hand-tuned (P1); camera noise looks like speed, so smoothing can weaken exactly in dim light (Audit~1 G1).
+\item Mobile-GPU speed figures do not transfer to browsers (P2, P3; detector jitter needed special fixes, not browser-tested). WebAR survey predates browser ML and measures nothing (P4); marker-cost study has no face/jitter/lag (P5).
+\item Heavy low-light trackers are generic-object, not face trackers (P6). Keyword: \emph{no paper measured jitter/lag/FPS for browser face tracking} (G7).
+\end{itemize}
+
+\subsection{Facial expression recognition}
+\begin{itemize}[leftmargin=4mm]
+\item Lightweight CNNs are still-image only, untested on talking faces (P7); frame-level video F1 collapses to 0.38 unconstrained (P8).
+\item Occlusion/pose-robust models stack region crops or ResNet50 backbones --- costly per frame, tested on small synthetic stills (P9, P10).
+\item Speech itself moves jaw/lips: removing speech-caused variation needs speech timing the Web Speech API does not expose (P11; Audit~1 G2: ``talking looks like emotion'').
+\item Blendshape LSTM results use incomparable labels/settings with no glasses/pose/light breakdown (P12); roughly 58\% unseen-actor accuracy is the realistic scale (Audit~1 preprint note), not 90\%.
+\item Headset-occlusion FER does not transfer to webcam glasses (P23). Listener/blendshape papers solve retargeting or editing, not streaming speech-driven control (D1, D2); dynamics models exceed a student compute budget (D3).
+\end{itemize}
+
+\subsection{Speech, text, and sarcasm}
+\begin{itemize}[leftmargin=4mm]
+\item Streaming ASR on a server GPU averages 3.3\,s (P13) --- far above a laptop-browser budget; partial transcripts are unstable hypotheses, not events (C1, C2).
+\item Indian-accent English ASR still has clear headroom; benchmarks do not test browser on-device recognition or Indic routing (P14).
+\item Text emotion corpora are written Reddit comments, not spoken transcripts (P15); sarcasm data are scripted TV with offline features (P16, C3).
+\item Large transformer SER (wav2vec2/HuBERT) is heavy for local browser inference, with speaker fairness gaps (P17); browser cost of wav2vec2 is simply not reported (B2), and ``real-time'' elsewhere $\neq$ Chrome-on-laptop (B3).
+\item Full GeMAPS extraction exceeds a minimal browser feature set (B1); descriptors degrade unevenly in noise and need selection/ablation (B4); mask/elderly/population variability breaks clean-studio assumptions (B5); challenge baselines are not classroom benchmarks (B6).
+\item Chrome speech recognition is server-backed by default (breaks a no-cloud rule); on-device needs Chrome $\ge$139 + \texttt{processLocally} + language pack (Audit~1 \S1, Audit~2 \S1.2: ``runs in Chrome'' $\neq$ ``zero-server'').
+\end{itemize}
+
+\subsection{Fusion and multimodal learning}
+\begin{itemize}[leftmargin=4mm]
+\item MELD annotator agreement is only $\kappa\approx0.34$--0.43 with multi-face scenes and noisy labels (P18) --- labels themselves are uncertain.
+\item Missing-modality imagination solves \emph{absent} inputs, not present-but-noisy ones (P19); uncertainty-weighted fusion is only as good as its uncertainty estimate, which is not measured signal quality (P20); alternating training is training-time only, with no live quality signal (P21).
+\item Transformer cross-modal fusion and M2FNet-style richer architectures exceed a minimum browser system (C4, C5); late fusion when contributions differ is the documented precedent (C6).
+\item VR user-study evidence uses a headset + workstation GPU, pre-generated clips, two emotions (P22).
+\end{itemize}
+
+\subsection{Listener generation and web avatars}
+\begin{itemize}[leftmargin=4mm]
+\item Learning2Listen / REACT / ReactFace model non-deterministic listener motion with cross-attention/VQ-VAE or photorealistic generation --- substantially heavier than a browser controller, with no Chrome/laptop latency reported (A1--A4); they define tasks, not a minimal local implementation (A3).
+\item Backchannel HMM/CRF precedent is causal/interpretable but metadata-uncertain (A5, caveat only); third-party-listener timing can be adapted without its dialogue model (A6, no limitation stated).
+\item Web3D conversational-human stacks supply no ready offline emotion pipeline (D4); early WebGL talking avatars use a client/server split, violating strict all-local operation (D5).
+\item Cross-paper gaps (Audit~2): recognition $\neq$ listener policy (G$_P$1); transcript uncertainty rarely propagated to the avatar (G$_P$2); prosody treated as a static vector, not pause/pitch events that time backchannels (G$_P$3); temporal stability (jitter, switches, onset latency) rarely a first-class metric (G$_P$4); high-fidelity generation mismatched to the deployment envelope (G$_P$5); acted/curated data $\neq$ classroom/microphone reality (G$_P$6); locality (render vs inference vs transcription) rarely accounted separately (G$_P$7).
+\item Standing risks (Audit~2 \S8): remote-backed STT, pitch-tracking failure in noise/reverb, culturally dependent labels (sarcasm $\neq$ tone alone), dataset mismatch, GLB/ARKit rig-name mismatch, hardware/browser compute variability, mic privacy/consent.
+\end{itemize}
+
+\section{What AffectAR (v1--v6) overcame, partially overcame, or did not}
+
+{\small\setlength{\tabcolsep}{4pt}
+\begin{longtable}{@{}p{4.4cm}p{1.9cm}p{10.0cm}@{}}
+\toprule
+Limitation (source) & Verdict & Evidence in AffectAR \\
+\midrule
+\endhead
+Quality-blind One Euro; dim-light jitter/lag trade-off (P1, G1) & \textbf{Overcome (in simulation)} & Quality-aware One Euro ($f_{\min}$ scaled by luma, noise-floor speed suppression): dim jitter 1.20\,px vs 2.28\,px tuned-fixed ($-47\%$) at 33.3\,ms lag; matches MindAR-style jitter with $\sim$100\,ms less lag. Simulation only --- no phone/user measurement. \\
+No browser jitter/lag/FPS measurement in prior art (P2--P5, G7) & \textbf{Overcome (locally)} & Reproducible tracking simulation (jitter RMS, phase lag), endpoint latencies on a real RTX 2050 laptop (face 34\,ms/img, $\sim$41\,ms warm HTTP; voice v6 46\,ms/clip). \\
+Heavy FER per frame; heavy listener generation (P9, P10, A1--A4, C4, G$_P$5) & \textbf{Overcome (by scope + one-model-per-signal)} & Exactly one face + one voice model. BEiT-Large 303M fp16 CUDA (1.27\,GB) with CPU ONNX fallback (enet\_b2\_8, 16.9\,ms); premade TalkingHead GLBs + ARKit morph mapping instead of any generative/diffusion model. CPU-only users get the fallback path, slower/weaker face accuracy. \\
+Speech motion $\approx$ emotion (P11, G2) & \textbf{Implemented; benefit not proven} & Speech-aware gating (full-52 vs speech-safe-29 blendshape MLPs, suppressed while speaking). RAVDESS Actor\_01 probe: VAD-gated clip F1 0.202 vs full-base 0.171, safe-only 0.093 --- the +3-point target was \emph{not} met. Mechanism ships; evidence is negative/partial. \\
+Occlusion/light-robust FER (P9, P10, P23, G3) & \textbf{Not overcome} & Reliability score $q_f$ (detection$\times$luma$\times\cos\psi$) is surfaced and used to down-weight fusion, but recognition still collapses under occlusion: RAF-DB macro-F1 clean 0.450 $\to$ glasses 0.290, eye-bar 0.091, dim 0.377; region-dropout augmentation \emph{hurts}. Honest gating, not a fix. \\
+ASR latency; late text; accents (P13, P14, C1, C2, G4) & \textbf{Partially circumvented} & Live path is camera+voice only (text dropped v3.1+), removing late-text misalignment rather than solving it. Optional local Hex router: deterministic Indic$\to$SraVaani / foreign$\to$Cohere (Indic never to Cohere), mock mode, 200 tests. No large WER/latency benchmark for SraVaani/Cohere; Cohere E2E-tested in English only, SraVaani path exercised via fakes. \\
+Text misses tone/sarcasm (P15, P16, C3, G5) & \textbf{Partially overcome} & Voice added as a first-class signal. MELD (text+prosody): quality+entropy fusion 0.243 clean / 0.234 @0\,dB vs equal-fusion 0.241/0.215 (+1.9\,pt target +3 missed); prosody-only is weak (0.145$\to$0.093 @0\,dB). MUStARD valence-conflict probe: AUC 0.527 --- \textbf{sarcasm not solved}, reported only as a mismatch flag. \\
+Transformer SER cost unknown in browser (P17, B2, B3) & \textbf{Overcome practically (v6)} & v1: 12-feature prosody MLP. v3.1: wav2vec2-base ONNX CPU (342\,ms/clip). v6: audEERING dimensional model (165M, MSP-Podcast) torch fp16 CUDA, 46\,ms, 0.48\,GB peak --- fits beside BEiT inside 4\,GB. \\
+Cross-domain SER failure (acted $\to$ spontaneous) (B2--B6, G$_P$6) & \textbf{Partially overcome (v6)} & Unseen-IEMOCAP paired probe (120 clips): previous voice model restricted-4 0.475 $\to$ v6 0.675 (+20.0\,pt); a larger RAVDESS-only model scored worse (0.400) and old-voice ensembles hurt (best 0.575). Probe is small and session-ordered, not speaker-disjoint --- replication required. \\
+Missing vs \emph{bad} modality fusion (P19--P21, C4--C6, G6) & \textbf{Partially overcome} & v4.2 formula above: measured quality $\times$ entropy/margin confidence, agreement boost, disagreement down-weighting, silence/no-face decay to zero weight, graceful audio-missing behaviour (= text-only on MELD). Modest measured gain (+1.9\,pt @0\,dB), not the +3 target. \\
+Temporal stability rarely measured (G$_P$4, G7) & \textbf{Partially overcome} & Adaptive-EMA hysteresis (label lead+hold), quality-aware anchor filtering, jitter/lag simulation. No human-rated appropriateness or real-user latency study yet. \\
+Prosody as temporal events; backchannel timing (G$_P$3, A5, A6) & \textbf{Not overcome (out of scope)} & The system tracks \emph{expressed emotion} and drives avatar expression; it has no nod/backchannel policy and no pause/pitch-event detectors. This is a deliberate scope difference from the listener-generation audits. \\
+Recognition $\neq$ listener policy (G$_P$1) & \textbf{Separated, not solved} & Affect estimation and avatar rendering are separate modules (7 posteriors $\to$ ARKit morphs), evaluated separately --- the structure Audit~2 recommends, without a listener-policy layer. \\
+Locality / privacy (D5, G$_P$7, \S8) & \textbf{Overcome architecturally} & Local-first: MediaPipe in-browser, backend on 127.0.0.1 receiving only a face-crop JPEG, Hex on localhost, no accounts/analytics/cloud emotion inference; uncertainty/quality shown in UI; expressed-affect (not inner-state) disclaimer. Caveats: model files ($\sim$1--2\,GB) must be downloaded locally; Hex API is an internal interface; keep router on localhost. \\
+Rig/name mismatch; compute variability (\S8, D1--D3) & \textbf{Partially overcome} & Explicit ARKit name-mapping with fallback alias (split eye-look morphs), per-avatar auto-framing, feature-only/CPU fallbacks (blendshape MLP, enet\_b2\_8). Avatars checked visually only, no user study; performance varies by laptop/GPU. \\
+Label ambiguity; annotator disagreement (P18, \S8) & \textbf{Handled honestly} & Low-quality/all-zero inputs collapse toward neutral+low-confidence rather than a forced label; text calibration ECE 0.044$\to$0.020 (temperature scaling); no health/personality claims. MELD/GoEmotions domain-shift limits remain. \\
+\bottomrule
+\end{longtable}}
+
+\section{Measured accuracies (the honest scoreboard)}
+Text (GoEmotions, v1 browser model): acc 0.614, macro-F1 0.515 [0.490, 0.540]. Face blendshape MLP (RAF-DB): clean F1 0.450 (found-only 0.486), glasses 0.290, eye-bar 0.091, dim 0.377; region dropout negative. MELD fusion: text 0.237, audio/prosody 0.145 clean $\to$ 0.093 @0\,dB; quality+entropy beats equal fusion by +1.9\,pt @0\,dB. MUStARD conflict: AUC 0.527 (negative). Tracking: quality-One-Euro dim jitter $-$47\% vs tuned fixed. Face GPU sanity (30 FER-2013, biased/tiny): BEiT-Large CUDA 0.567 acc vs enet\_b2\_8 0.400 --- integration/latency evidence only, not a benchmark. Voice v6 (unseen IEMOCAP probe, 120 clips): restricted-4 0.675 vs previous 0.475.
+
+\section{Running locally for everyone: what that changes}
+\textbf{Advantages for universal local deployment.} No per-user inference cost or account; frames/audio stay on the machine (consent + opt-out remain the deployer's duty); works offline after a one-time model download; a 4\,GB consumer laptop GPU runs both production models ($\sim$1.75\,GB combined peak) plus a CPU fallback for GPU-less machines; deterministic Indic/foreign ASR routing protects Indic audio from a foreign-only transcriber.
+
+\textbf{Remaining local-deployment gaps.} (i) \emph{Hardware equity:} BEiT-Large needs CUDA for its fast path; phones/low-end laptops fall back to weaker/slower models, and no phone latency study exists. (ii) \emph{Setup burden:} Python backend + $\sim$1--2\,GB gitignored model files + Chrome + (optional) Hex app; the Hex API is explicitly an internal, version-pinned interface. (iii) \emph{Acoustic equity (P14):} accents, code-switching, far-field/reverberant rooms and cheap mics are exactly where acted-data SER degrades; the v6 probe is one small English sample --- accent-robust calibration is future work, and browser mic processing (noise suppression/AGC/compression, crude resampling in the current web path) further shifts inputs from training conditions. (iv) \emph{Visual equity:} dim rooms, glasses/occlusion and unmeasured demographic slices remain weak (eye-bar F1 0.091); no fairness audit exists. (v) \emph{Licensing:} avatars and the audEERING checkpoint are non-commercial/share-alike mixes --- fine for a student demo, constraining for productisation. (vi) \emph{Consent:} camera/mic permission, recording indicators and no-audio-retention defaults are implemented patterns, but any classroom/public deployment needs institutional consent and a visible off switch.
+
+\section{Bottom line}
+Against Audit~1 (WebAR/FER/fusion): the project overcame quality-blind smoothing (in simulation), browser measurement, heavy-model deployment, and bad-modality fusion (modestly); it did not overcome occlusion-robust FER, speech-gating gains, or sarcasm. Against Audit~2 (listener/prosody): it overcame deployment-envelope and locality problems and improved cross-domain voice recognition in v6; it deliberately did not attempt listener-behaviour generation, backchannel timing, or sarcasm-from-tone. The through-line is the goal stated for the running system: \emph{local-first, fast, real-time expressed-emotion recognition from face and voice on ordinary hardware, with measured quality gating trust} --- with negative results reported as results.
+
+\vspace{4pt}
+\noindent\small\textbf{Reproducibility:} v6 voice probe --- \texttt{experiments/bench\_ser\_audeering.py}, output \texttt{results/ser\_audeering\_bench.json}. Face sanity --- \texttt{experiments/eval\_face\_biet\_large.py}. Paper --- \texttt{paper/main.tex} (v6). Source audits --- \texttt{Multimodal affective WebAR with stabilized tracking.pdf}, \texttt{Prosody\_Aware\_Attentive\_Listener\_Research\_Report.pdf} (repository root).
+\end{document}
