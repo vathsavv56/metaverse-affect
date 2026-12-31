@@ -20,7 +20,7 @@ from .service import SpeechService
 # Preferred: BEiT-Large (Tanneru/Facial-Emotion-Detection-FER-RAFDB-AffectNet-BEIT-Large)
 # running on CUDA when available. Fallback: HSEmotion enet_b2_8 ONNX on CPU.
 _FACE = {"backend": None, "sess": None, "labels": None}
-_FACE_LOCK = threading.Lock()
+_FACE_LOCK = threading.RLock()
 _FACE_LABELS7 = ["anger", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
 _FACE_LABELS8 = ["anger", "contempt", "disgust", "fear", "joy", "neutral", "sadness", "surprise"]
 
@@ -42,11 +42,41 @@ def _preferred_device(torch) -> tuple[str, str]:
     return "cpu", "cpu"
 
 
+def _load_face_onnx() -> bool:
+    """Load the HSEmotion enet ONNX face fallback once (CPU)."""
+    if _FACE.get("backend") == "onnx":
+        return True
+    with _FACE_LOCK:
+        if _FACE.get("backend") == "onnx":
+            return True
+        try:
+            import onnxruntime as ort
+            from pathlib import Path
+            root = Path(__file__).resolve().parent.parent / "models"
+            model_path = root / "enet_b2_8.onnx"
+            if not model_path.exists():
+                model_path = root / "enet_b0_8_best_vgaf.onnx"
+            if model_path.exists():
+                _FACE["sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+                _FACE["model_name"] = model_path.name + " (HSEmotion/EmotiEffLib)"
+                _FACE["labels8"] = _FACE_LABELS8
+                _FACE["backend"] = "onnx"
+                return True
+        except Exception as e:
+            _FACE["onnx_error"] = str(e)
+            print(f"[face] ONNX fallback load failed: {e}", flush=True)
+        return False
+
+
 def _load_face_backend() -> bool:
-    """Load the face emotion model once: BEiT-Large (GPU if possible), else ONNX fallback."""
+    """Load the face emotion model once: BEiT-Large (CUDA only), else ONNX fallback."""
+    if _FACE["backend"] == "failed":
+        return False
     if _FACE["backend"] is not None:
         return True
     with _FACE_LOCK:
+        if _FACE["backend"] == "failed":
+            return False
         if _FACE["backend"] is not None:
             return True
         from pathlib import Path
@@ -59,6 +89,8 @@ def _load_face_backend() -> bool:
                 import torch
                 from transformers import BeitForImageClassification
                 device, device_name = _preferred_device(torch)
+                if not device.startswith("cuda"):
+                    raise RuntimeError("BEiT-Large requires CUDA; using ONNX CPU fallback")
                 model = BeitForImageClassification.from_pretrained(str(beit_dir))
                 model.eval()
                 if device.startswith("cuda"):
@@ -73,23 +105,14 @@ def _load_face_backend() -> bool:
                 return True
             except Exception as e:
                 _FACE["beit_error"] = str(e)
+                print(f"[face] BEiT load failed ({e}); trying ONNX fallback", flush=True)
 
-        # 2) Existing HSEmotion enet_b2_8 ONNX fallback (CPU)
-        try:
-            import onnxruntime as ort
-            model_path = root / "enet_b2_8.onnx"
-            if not model_path.exists():
-                model_path = root / "enet_b0_8_best_vgaf.onnx"
-            if model_path.exists():
-                _FACE["sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
-                _FACE["model_name"] = model_path.name + " (HSEmotion/EmotiEffLib)"
-                _FACE["labels8"] = _FACE_LABELS8
-                _FACE["backend"] = "onnx"
-                return True
-        except Exception as e:
-            _FACE["onnx_error"] = str(e)
+        # 2) Existing HSEmotion enet ONNX fallback (CPU)
+        if _load_face_onnx():
+            return True
 
         _FACE["load_error"] = _FACE.get("beit_error") or _FACE.get("onnx_error") or "model files not found"
+        _FACE["backend"] = "failed"  # cache failure: don't retry expensive loads per request
         return False
 
 
@@ -151,6 +174,7 @@ def _load_audEERING_voice() -> bool:
             return True
         except Exception as e:
             _FACE["vad_error"] = str(e)
+            print(f"[voice] audEERING load failed ({e}); using next fallback", flush=True)
             _FACE["voice_backend"] = "unavailable"
             return False
 
@@ -179,7 +203,8 @@ def _load_tiantiaf_voice() -> bool:
             from safetensors.torch import load_file
             from transformers import AutoConfig, WavLMModel
 
-            cfg = AutoConfig.from_pretrained("microsoft/wavlm-large")
+            _local_cfg = cand_dir / "wavlm_large_config.json"
+            cfg = AutoConfig.from_pretrained(str(_local_cfg) if _local_cfg.exists() else "microsoft/wavlm-large")
             backbone = WavLMModel(cfg)
             sd = load_file(str(cand_dir / "model.safetensors"))
             bsd = {k[len("backbone_model."):]: v for k, v in sd.items() if k.startswith("backbone_model.")}
@@ -210,6 +235,7 @@ def _load_tiantiaf_voice() -> bool:
             return True
         except Exception as e:
             _FACE["tiantiaf_error"] = str(e)
+            print(f"[voice] tiantiaf load failed ({e}); using next fallback", flush=True)
             _FACE["tiantiaf_backend"] = False
             return False
 
@@ -354,14 +380,16 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
         except Exception as e:
             return {"ok": False, "error": f"missing dependency: {e}"}
 
-        if _FACE["backend"] is None:
+        if _FACE.get("backend") in (None, "failed"):
             if not _load_face_backend():
                 return {"ok": False, "error": f"face model not available: {_FACE.get('load_error')}"}
 
         try:
-            raw = file.file.read()
+            raw = file.file.read(settings.max_upload_bytes + 1)
         finally:
             file.file.close()
+        if len(raw) > settings.max_upload_bytes:
+            return {"ok": False, "error": "upload too large"}
         try:
             img = Image.open(io.BytesIO(raw)).convert("RGB")
         except Exception as e:
@@ -388,7 +416,10 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
                     "confidence": float(probs7[top]),
                 }
             except Exception as e:
-                return {"ok": False, "error": f"beit inference failed: {e}"}
+                print(f"[face] BEiT inference failed ({e}); falling back to ONNX", flush=True)
+                if not _load_face_onnx():
+                    return {"ok": False, "error": f"beit inference failed: {e}"}
+                # fall through to the ONNX branch below
 
         # ONNX fallback (HSEmotion enet_b2_8): 8-class output -> drop contempt -> 7 classes
         try:
@@ -440,11 +471,13 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
             return {"ok": False, "error": f"missing dependency: {e}"}
 
         try:
-            raw = file.file.read()
+            raw = file.file.read(settings.max_upload_bytes + 1)
         finally:
             file.file.close()
+        if len(raw) > settings.max_upload_bytes:
+            return {"ok": False, "error": "upload too large"}
 
-        # decode WAV (PCM 16-bit). For other formats, try ffmpeg via service if available.
+        # decode WAV (PCM 8/16/24/32-bit). For other formats, try ffmpeg via service if available.
         audio = None
         sr = 16000
         try:
@@ -458,8 +491,15 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
                 a = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
             elif sw == 1:
                 a = (np.frombuffer(data, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+            elif sw == 3:  # 24-bit little-endian PCM
+                b = np.frombuffer(data, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+                v24 = b[:, 0] | (b[:, 1] << 8) | (b[:, 2] << 16)
+                v24 = np.where(v24 >= 8388608, v24 - 16777216, v24)
+                a = v24.astype(np.float32) / 8388608.0
+            elif sw == 4:
+                a = np.frombuffer(data, dtype=np.int32).astype(np.float32) / 2147483648.0
             else:
-                a = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+                raise ValueError(f"unsupported WAV sample width: {sw}")
             if ch > 1:
                 a = a.reshape(-1, ch).mean(axis=1)
             audio = a
@@ -467,15 +507,22 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
             # try ffmpeg conversion to 16k mono wav
             try:
                 import subprocess, tempfile, os
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as f:
-                    f.write(raw); src = f.name
-                dst = src + ".wav"
-                subprocess.run(["ffmpeg","-y","-i",src,"-ac","1","-ar","16000","-f","wav",dst], capture_output=True, timeout=30)
-                with wave.open(dst, "rb") as wf:
-                    sr = wf.getframerate(); n = wf.getnframes(); data = wf.readframes(n)
-                audio = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
-                try: os.remove(src); os.remove(dst)
-                except: pass
+                src = dst = None
+                try:
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as f:
+                        f.write(raw); src = f.name
+                    dst = src + ".wav"
+                    r = subprocess.run([settings.ffmpeg_bin, "-y", "-i", src, "-ac", "1", "-ar", "16000", "-f", "wav", dst],
+                                       capture_output=True, timeout=settings.ffmpeg_timeout_s)
+                    if r.returncode != 0:
+                        raise RuntimeError(f"ffmpeg failed rc={r.returncode}")
+                    with wave.open(dst, "rb") as wf:
+                        sr = wf.getframerate(); n = wf.getnframes(); data = wf.readframes(n)
+                    audio = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+                finally:
+                    for _p in (src, dst):
+                        try: os.remove(_p)
+                        except Exception: pass
             except Exception as e:
                 return {"ok": False, "error": f"could not decode audio: {e}"}
 
@@ -493,10 +540,16 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
         max_len = 16000 * 10
         if len(audio) > max_len:
             audio = audio[-max_len:]
+        if len(audio) < 1600:
+            return {"ok": False, "error": "audio too short after resampling"}
 
         # Primary path (best measured on unseen-IEMOCAP probe, 0.675 restricted-4):
         # audEERING V/A/D -> prototype Gaussian 7-class probs
-        vad_probs = _predict_voice_audEERING(audio)
+        try:
+            vad_probs = _predict_voice_audEERING(audio)
+        except Exception as e:
+            print(f"[voice] audEERING inference failed ({e}); trying next fallback", flush=True)
+            vad_probs = None
         if vad_probs is not None:
             top = int(np.argmax(vad_probs))
             return {
@@ -509,7 +562,11 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
             }
 
         # Fallback 1: tiantiaf WavLM-large categorical (MSP-Podcast) -> 7-class probs
-        tia_probs = _predict_voice_tiantiaf(audio)
+        try:
+            tia_probs = _predict_voice_tiantiaf(audio)
+        except Exception as e:
+            print(f"[voice] tiantiaf inference failed ({e}); trying ONNX fallback", flush=True)
+            tia_probs = None
         if tia_probs is not None:
             top = int(np.argmax(tia_probs))
             return {
@@ -523,35 +580,45 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
 
         # Fallback: wav2vec2 SER ONNX (v3.1 path)
         if _FACE.get("voice_sess") is None:
-            try:
-                import onnxruntime as ort
-            except Exception as e:
-                return {"ok": False, "error": f"missing dependency: {e}"}
-            from pathlib import Path
-            root = Path(__file__).resolve().parent.parent / "models"
-            candidates = [
-                "wav2vec2_emotion_fp16.onnx",
-                "wav2vec2_emotion_q4f16.onnx",
-                "wav2vec2_emotion_q4.onnx",
-            ]
-            model_path = None
-            for name in candidates:
-                if (root / name).exists():
-                    model_path = root / name
-                    break
-            if model_path is None:
-                return {"ok": False, "error": f"voice model not found in {root}"}
-            _FACE["voice_sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
-            _FACE["voice_model_name"] = model_path.name
-            _FACE["voice_labels_src"] = ["angry", "calm", "disgust", "fearful", "happy", "sad", "surprised"]
+            with _FACE_LOCK:
+                if _FACE.get("voice_sess") is None:
+                    try:
+                        import onnxruntime as ort
+                    except Exception as e:
+                        return {"ok": False, "error": f"missing dependency: {e}"}
+                    from pathlib import Path
+                    root = Path(__file__).resolve().parent.parent / "models"
+                    candidates = [
+                        "wav2vec2_emotion_fp16.onnx",
+                        "wav2vec2_emotion_q4f16.onnx",
+                        "wav2vec2_emotion_q4.onnx",
+                    ]
+                    model_path = None
+                    for name in candidates:
+                        if (root / name).exists():
+                            model_path = root / name
+                            break
+                    if model_path is None:
+                        return {"ok": False, "error": f"voice model not found in {root}"}
+                    try:
+                        _FACE["voice_sess"] = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+                    except Exception as e:
+                        print(f"[voice] ONNX session load failed ({e})", flush=True)
+                        return {"ok": False, "error": f"onnx load failed: {e}"}
+                    _FACE["voice_model_name"] = model_path.name
+                    _FACE["voice_labels_src"] = ["angry", "calm", "disgust", "fearful", "happy", "sad", "surprised"]
         # normalize
         peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
         if peak > 0:
             audio = audio / max(peak, 1e-6) * 0.9
 
-        sess = _FACE["voice_sess"]
-        inp = sess.get_inputs()[0].name
-        logits = sess.run(None, {inp: audio[None, :].astype(np.float32)})[0][0]
+        try:
+            sess = _FACE["voice_sess"]
+            inp = sess.get_inputs()[0].name
+            logits = sess.run(None, {inp: audio[None, :].astype(np.float32)})[0][0]
+        except Exception as e:
+            print(f"[voice] ONNX inference failed ({e})", flush=True)
+            return {"ok": False, "error": f"onnx inference failed: {e}"}
         ex = np.exp(logits - np.max(logits))
         p = ex / ex.sum()
         src_labels = _FACE["voice_labels_src"]

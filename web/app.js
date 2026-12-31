@@ -128,7 +128,7 @@ async function predictVoiceBackend() {
       if (S.voiceQuality < 0.15) S.voiceProbs = uniform();
       return null;
     }
-    const wav = encodeWav([merged], sr);
+    const wav = encodeWav([await resampleTo16k(merged, sr)], 16000);
     const fd = new FormData();
     fd.append('file', wav, 'voice.wav');
     const r = await fetch(base + '/api/predict_voice', { method: 'POST', body: fd });
@@ -772,8 +772,9 @@ async function startMic() {
     S.micStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        // Emotion path needs raw dynamics: NS/AGC flatten loudness/prosody cues the SER model uses.
+        noiseSuppression: false,
+        autoGainControl: false,
         channelCount: 1
       },
       video: false
@@ -811,8 +812,9 @@ async function startMic() {
       const maxChunks = Math.ceil((S.audioCtx.sampleRate * 6) / 4096);
       if (S._rolling.length > maxChunks) S._rolling.splice(0, S._rolling.length - maxChunks);
     };
-    // use cleaned audio for capture/analysis
-    compressor.connect(processor);
+    // RAW tap for capture (emotion + transcribe): bypass highpass/compressor, which
+    // feed only the analyser/VAD display path above.
+    src.connect(processor);
     processor.connect(S.audioCtx.destination); // required in some browsers
     S.micOn = true;
     S._micSource = src;
@@ -903,6 +905,21 @@ function pumpVad() {
   setTimeout(pumpVad, 60);
 }
 
+// Proper resampling via OfflineAudioContext (sinc interpolation in Chrome) --
+// replaces nearest-neighbour decimation, which aliased 48k->16k audio.
+async function resampleTo16k(samples, sr) {
+  if (sr === 16000) return samples;
+  const outLen = Math.max(1, Math.ceil(samples.length * 16000 / sr));
+  const ctx = new OfflineAudioContext(1, outLen, 16000);
+  const buf = ctx.createBuffer(1, samples.length, sr);
+  buf.getChannelData(0).set(samples);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  src.start();
+  const rendered = await ctx.startRendering();
+  return rendered.getChannelData(0);
+}
 function encodeWav(float32Chunks, sampleRate) {
   // merge
   let len = 0; for (const c of float32Chunks) len += c.length;
@@ -948,7 +965,10 @@ async function recordAndTranscribe(opts = {}) {
   S._rawChunks = [];
   if (!auto) { el.btnRecord.textContent = "Record 4s & transcribe"; el.btnRecord.disabled = false; }
   if (!chunks.length) { if (!auto) setStatus(el.textInfo, "No audio captured.", "warn"); return; }
-  const wav = encodeWav(chunks, recSr);
+  let _len = 0; for (const c of chunks) _len += c.length;
+  const _merged = new Float32Array(_len); let _off = 0;
+  for (const c of chunks) { _merged.set(c, _off); _off += c.length; }
+  const wav = encodeWav([await resampleTo16k(_merged, recSr)], 16000);
   await sendAudioToRouter(wav, "mic-recording.wav");
 }
 
