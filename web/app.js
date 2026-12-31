@@ -333,7 +333,7 @@ const el = {
   btnViewCamera: $("btn-view-camera"), btnViewAvatar: $("btn-view-avatar"),
   cameraWrap: $("camera-wrap"), avatarWrap: $("avatar-wrap"), avatarCanvas: $("avatar-canvas"),
   video: $("video"), canvas: $("stage-canvas"),
-  badgeState: $("badge-state"), stageBadge: $("stage-badge"), stageNote: $("stage-note"),
+  badgeState: $("badge-state"), topFaceAcc: $("top-face-acc"), topVoiceAcc: $("top-voice-acc"), stageBadge: $("stage-badge"), stageNote: $("stage-note"),
   btnStart: $("btn-start"), statusLine: $("status-line"),
   btnCamera: $("btn-camera"), btnMic: $("btn-mic"), btnRecord: $("btn-record"), micStatus: $("mic-status"),
   emotionEmoji: $("emotion-emoji"), emotionLabel: $("emotion-label"), emotionSub: $("emotion-sub"),
@@ -449,6 +449,8 @@ function updateUI() {
 
   const fTop = argmax(S.faceProbs);
   const fLabel = EMOTIONS[fTop];
+  // Header metrics are live top-class confidence, not guaranteed real-world accuracy.
+  if (el.topFaceAcc) el.topFaceAcc.textContent = S.cameraOn && S.faceQuality > 0.02 ? `${Math.round((S.faceProbs[fTop] || 0) * 100)}%` : "off";
   el.chFaceLabel.textContent = S.cameraOn ? (MOOD[fLabel]?.label || fLabel) : "waiting";
   el.chFaceQ.textContent = S.cameraOn ? `quality ${S.faceQuality.toFixed(2)}` : "camera off";
   el.chFaceFill.style.width = `${(S.cameraOn ? S.faceProbs[fTop] : 0) * 100}%`;
@@ -457,6 +459,7 @@ function updateUI() {
 
   const vTop = argmax(S.voiceProbs);
   const voiceActive = S.voiceQuality > 0.08;
+  if (el.topVoiceAcc) el.topVoiceAcc.textContent = S.micOn && voiceActive ? `${Math.round((S.voiceProbs[vTop] || 0) * 100)}%` : (S.micOn ? "waiting" : "off");
   const vLabel = EMOTIONS[vTop];
   el.chVoiceLabel.textContent = S.micOn ? (voiceActive ? (MOOD[vLabel]?.label || vLabel) : "listening...") : "off";
   el.chVoiceQ.textContent = S.micOn ? `signal ${S.voiceQuality.toFixed(2)}` : "mic off";
