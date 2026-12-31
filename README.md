@@ -11,7 +11,7 @@ Local-first, real-time affect demo for WebAR/Metaverse-style use.
 - **Voice emotion (v6):** audEERING `wav2vec2-large-robust-12-ft-emotion-msp-dim` (165M, MSP-Podcast V/A/D regression) in torch fp16 on CUDA + fixed Gaussian V/A/D-prototype formula -> 7-class probs. Measured on an unseen-IEMOCAP probe (120 clips): restricted-4 accuracy 0.675 vs 0.475 for the previous wav2vec2-base ONNX, ~46 ms/clip, 0.48 GB VRAM. Fallbacks: tiantiaf WavLM-large categorical, then wav2vec2 ONNX. Runs only when speech is detected.
 - **Fusion:** confidence-weighted face+voice merge (quality x entropy+margin confidence), log-prob agreement blending, disagreement down-weighting, adaptive EMA/hysteresis, silence/no-face gating.
 - **Avatar (v5):** 5 premade single-file TalkingHead GLBs with ARKit blendshapes - Avaturn, Avatar SDK, Ready Player Me Brunette, MPFB (MakeHuman), VRoid - selectable with the top-right dropdown / arrows or `?avatar=<id>`; expression follows detected emotion. Open `?view=avatar` to start in Avatar view. Licences: Avaturn / Avatar SDK non-commercial, RPM CC BY-NC 4.0, MPFB CC0, VRoid anime-style.
-- **Stability:** mic noise suppression/echo cancellation/auto gain + high-pass/compressor; silence gating.
+- **Stability/responsiveness:** raw mic tap for emotion (browser NS/AGC off; analyser cleanup is display-only), proper 16k OfflineAudioContext resampling, VAD/silence gating; voice-only uses a ~2s trailing window and 500ms prediction cadence.
 - **Speech router (separate):** `speech_router/` FastAPI for transcription routing (foreign -> Cohere Transcribe, Indic -> SraVaani via Hex). Not used for emotion prediction.
 
 ## Run locally

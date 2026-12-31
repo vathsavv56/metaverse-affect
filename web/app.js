@@ -103,13 +103,17 @@ async function predictVoiceBackend() {
   const base = (el.routerUrl?.value || "http://127.0.0.1:8790").replace(/\/+$/, "");
   const now = performance.now();
   // Voice-only (camera off / no usable face): refresh faster so voice drives the label in real time.
-  const minGap = (!S.cameraOn || S.faceQuality <= 0.02) ? 800 : 1500;
+  // Voice-only is optimized for responsiveness: ~2s context, 500ms minimum request gap.
+  // With a usable face, keep the slower 1.5s cadence to avoid competing backend work.
+  const minGap = (!S.cameraOn || S.faceQuality <= 0.02) ? 500 : 1500;
   if (now - (S._lastVoiceReqTs || 0) < minGap) return S._lastVoiceBackend || null;
   if (S._voiceReqBusy) return S._lastVoiceBackend || null;
   S._lastVoiceReqTs = now;
   S._voiceReqBusy = true;
   try {
-    const chunks = (S._rolling || []).slice(-60); // ~5s (better accuracy)
+    // Short context for responsive voice-only predictions (~2s at 48kHz).
+    // The model still receives enough speech frames while reducing perceived lag.
+    const chunks = (S._rolling || []).slice(-24);
     if (!chunks.length) return null;
     let len = 0; for (const c of chunks) len += c.length;
     const merged = new Float32Array(len);
@@ -156,7 +160,8 @@ async function predictVoiceBackend() {
 }
 function scheduleVoicePredict() {
   if (S._voiceTimer) clearInterval(S._voiceTimer);
-  S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 1000);
+  // Poll twice per second; predictVoiceBackend's minGap prevents duplicate requests.
+  S._voiceTimer = setInterval(() => { if (S.micOn) predictVoiceBackend().catch(()=>{}); }, 500);
 }
 
 // Face emotion model via local backend: BEiT-Large on GPU (falls back to HSEmotion enet_b2_8 ONNX).
