@@ -136,6 +136,88 @@ def _load_audEERING_voice() -> bool:
             return False
 
 
+# Voice emotion (v7 candidate, primary): tiantiaf/wavlm-large-categorical-emotion
+# (WavLM-large fine-tuned on MSP-Podcast with the Interspeech-2025 SAILER recipe;
+# 9 classes incl. contempt/other, dropped+renormalised to the 7 app classes).
+_TIANTIAF_MAP9TO7 = [0, 2, 3, 4, 5, 6, 7]  # Anger, Disgust, Fear, Happiness, Neutral, Sadness, Surprise
+
+
+def _load_tiantiaf_voice() -> bool:
+    """Load the tiantiaf WavLM-large categorical model once (CUDA fp16 if available)."""
+    if _FACE.get("tiantiaf_backend") is not None:
+        return bool(_FACE["tiantiaf_backend"])
+    with _FACE_LOCK:
+        if _FACE.get("tiantiaf_backend") is not None:
+            return bool(_FACE["tiantiaf_backend"])
+        from pathlib import Path
+        cand_dir = Path(__file__).resolve().parent.parent / "models" / "tiantiaf-wavlm-large-categorical-emotion"
+        if not (cand_dir / "model.safetensors").exists():
+            _FACE["tiantiaf_backend"] = False
+            return False
+        try:
+            import torch
+            import torch.nn as nn
+            from safetensors.torch import load_file
+            from transformers import AutoConfig, WavLMModel
+
+            cfg = AutoConfig.from_pretrained("microsoft/wavlm-large")
+            backbone = WavLMModel(cfg)
+            sd = load_file(str(cand_dir / "model.safetensors"))
+            bsd = {k[len("backbone_model."):]: v for k, v in sd.items() if k.startswith("backbone_model.")}
+            missing, unexpected = backbone.load_state_dict(bsd, strict=False)
+            if missing or unexpected:
+                raise RuntimeError(f"tiantiaf backbone load mismatch: missing={missing[:3]} unexpected={unexpected[:3]}")
+            model_seq = nn.Sequential(
+                nn.Conv1d(cfg.hidden_size, 256, 1), nn.ReLU(), nn.Dropout(p=0.1),
+                nn.Conv1d(256, 256, 1), nn.ReLU(), nn.Dropout(p=0.1),
+                nn.Conv1d(256, 256, 1),
+            )
+            emotion_layer = nn.Sequential(nn.Linear(256, 256), nn.ReLU(), nn.Linear(256, 9))
+            model_seq.load_state_dict({k[len("model_seq."):]: v for k, v in sd.items() if k.startswith("model_seq.")})
+            emotion_layer.load_state_dict({k[len("emotion_layer."):]: v for k, v in sd.items() if k.startswith("emotion_layer.")})
+            layer_weights = nn.Parameter(sd["weights"].clone())
+            del sd
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            dtype = torch.float16 if device == "cuda" else torch.float32
+            _FACE["tia_torch"] = torch
+            _FACE["tia_backbone"] = backbone.to(device=device, dtype=dtype).eval()
+            _FACE["tia_seq"] = model_seq.to(device=device, dtype=dtype).eval()
+            _FACE["tia_head"] = emotion_layer.to(device=device, dtype=dtype).eval()
+            _FACE["tia_weights"] = layer_weights.to(device=device, dtype=dtype)
+            _FACE["tia_device"] = device
+            _FACE["tia_dtype"] = dtype
+            _FACE["tiantiaf_backend"] = True
+            return True
+        except Exception as e:
+            _FACE["tiantiaf_error"] = str(e)
+            _FACE["tiantiaf_backend"] = False
+            return False
+
+
+def _predict_voice_tiantiaf(audio16k) -> list[float] | None:
+    """Return 7-class probs from the tiantiaf WavLM categorical model, or None if unavailable."""
+    if not _load_tiantiaf_voice():
+        return None
+    import numpy as np
+    import torch
+    import torch.nn.functional as F
+    x = np.asarray(audio16k, dtype=np.float32)
+    x = (x - float(x.mean())) / (float(x.std()) + 1e-8)  # processor normalization (do_normalize=true)
+    iv = torch.tensor(x[None, :], dtype=_FACE["tia_dtype"], device=_FACE["tia_device"])
+    with torch.no_grad():
+        hidden = _FACE["tia_backbone"](input_values=iv, output_hidden_states=True).hidden_states
+        stacked = torch.stack(hidden, dim=0)  # (layers+1, B, T, D)
+        w = F.softmax(_FACE["tia_weights"].float(), dim=-1).to(stacked.dtype)
+        feats = (w[:, None, None, None] * stacked).sum(dim=0)  # (B, T, D)
+        feats = _FACE["tia_seq"](feats.transpose(1, 2)).transpose(1, 2)  # (B, T, 256)
+        pooled = feats.mean(dim=1)
+        logits = _FACE["tia_head"](pooled)[0].float().cpu().numpy()
+    e = np.exp(logits - logits.max()); p9 = e / e.sum()
+    p7 = p9[_TIANTIAF_MAP9TO7]
+    p7 = p7 / p7.sum()
+    return p7.astype(float).tolist()
+
+
 def _predict_voice_audEERING(audio16k) -> list[float] | None:
     """Return 7-class probs via V/A/D prototype rule, or None if the model is unavailable."""
     if not _load_audEERING_voice():
@@ -392,7 +474,20 @@ def create_app(settings: Settings | None = None, *, hex_client: HexBackend | Non
         if len(audio) > max_len:
             audio = audio[-max_len:]
 
-        # v6 preferred path: audEERING V/A/D -> prototype Gaussian 7-class probs
+        # Primary path: tiantiaf WavLM-large categorical (MSP-Podcast) -> 7-class probs
+        tia_probs = _predict_voice_tiantiaf(audio)
+        if tia_probs is not None:
+            top = int(np.argmax(tia_probs))
+            return {
+                "ok": True,
+                "model": f"tiantiaf-wavlm-large-categorical-emotion (WavLM-large MSP) [{_FACE.get('tia_device', '?')}]",
+                "labels": _FACE_LABELS7,
+                "probs": tia_probs,
+                "top": _FACE_LABELS7[top],
+                "confidence": float(tia_probs[top]),
+            }
+
+        # Fallback 1: audEERING V/A/D -> prototype Gaussian 7-class probs
         vad_probs = _predict_voice_audEERING(audio)
         if vad_probs is not None:
             top = int(np.argmax(vad_probs))
